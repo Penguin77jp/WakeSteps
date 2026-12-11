@@ -64,6 +64,8 @@ class SettingsActions(
     val onPickSound: () -> Unit,
     val onRevert: (String) -> Unit,
     val onFixPermissions: () -> Unit,
+    val onOverlay: () -> Unit,
+    val onCamera: () -> Unit,
     val onTestUrl: (String) -> Unit,
     val onUsageAccess: () -> Unit,
     val onCheckUpdate: () -> Unit,
@@ -77,11 +79,13 @@ fun SettingsScreen(
     soundTitle: String,
     soundUri: String?,
     missingPermissions: List<String>,
+    optionalPermissions: List<PermissionItem>,
     message: String,
     sheetUrl: String,
     syncStatus: String,
     usageAllowed: Boolean,
     theme: ThemeMode,
+    music: MusicSyncModel,
     actions: SettingsActions
 ) {
     val palette = LocalPalette.current
@@ -90,6 +94,7 @@ fun SettingsScreen(
     fun pickTime(current: LocalTime, apply: (LocalTime) -> Unit) {
         TimePickerDialog(context, { _, h, m -> apply(LocalTime.of(h, m)) }, current.hour, current.minute, true).show()
     }
+    MusicSyncDialog(music, palette)
     Box(Modifier.fillMaxSize().background(palette.background)) {
         Column(
             Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -166,6 +171,27 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(16.dp)
             ) { Text("保存する", fontWeight = FontWeight.Bold) }
             if (message.isNotEmpty()) Text(message, color = palette.highlight, fontSize = 13.sp)
+
+            Text("音楽", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            MusicCard(music.info, palette, music::open)
+
+            Text("任意の許可", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Panel(palette, Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    optionalPermissions.forEachIndexed { index, item ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.name, color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                Text(item.why, color = palette.muted, fontSize = 12.sp)
+                            }
+                            if (item.granted) Text("許可済み", color = palette.highlight, fontSize = 13.sp)
+                            else TextButton(onClick = if (index == 0) actions.onOverlay else actions.onCamera) {
+                                Text("許可する", color = palette.highlight)
+                            }
+                        }
+                    }
+                }
+            }
 
             Text("テーマ", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Panel(palette, Modifier.fillMaxWidth()) {

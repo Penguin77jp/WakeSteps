@@ -94,17 +94,17 @@ private val previewRecent
 @Preview(name = "ホーム・昼（今朝は達成）", widthDp = 360, heightDp = 900)
 @Composable
 private fun HomeDay() {
-    HomeScreen(sampleHome(LocalTime.of(10, 20), successToday = true), previewRecent) {}
+    HomeScreen(sampleHome(LocalTime.of(10, 20), successToday = true), previewRecent, {})
 }
 
 @Preview(name = "ホーム・夜", widthDp = 360, heightDp = 900)
 @Composable
 private fun HomeNight() {
-    HomeScreen(sampleHome(LocalTime.of(21, 40), successToday = true), previewRecent) {}
+    HomeScreen(sampleHome(LocalTime.of(21, 40), successToday = true), previewRecent, {})
 }
 
 @Preview(name = "ホーム・読み込み中", widthDp = 360, heightDp = 900)
 @Composable
 private fun HomeLoading() {
-    HomeScreen(sampleHome(LocalTime.of(21, 40), successToday = true), null) {}
+    HomeScreen(sampleHome(LocalTime.of(21, 40), successToday = true), null, {})
 }

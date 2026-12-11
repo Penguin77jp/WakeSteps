@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_label">WakeSteps</string>
+    <string name="widget_description">朝は外歩きの進み、昼は連続日数、夜は明日の起床時刻を表示します。</string>
+</resources>

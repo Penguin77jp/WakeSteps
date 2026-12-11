@@ -73,9 +73,6 @@ object Coach {
         return options[(date.toEpochDay() % options.size).toInt()]
     }
 
-    fun wakeText(outdoorMin: Int) =
-        "おはよう！外の光を浴びに行こう" to "外を $outdoorMin 分歩けば、今日の目標達成です。"
-
     fun nudgeText(outdoorMin: Int) =
         "外の光を浴びに行こう" to "外を $outdoorMin 分歩くと、体内時計がリセットされます。"
 
@@ -92,6 +89,55 @@ object Coach {
         } else {
             "まだ間に合う" to "正午までに外を歩くと、体内時計が整います。"
         }
+
+    /**
+     * 二度寝の優しい確認（第1段階）。直近3回を避けてランダムに選ぶ。絵文字は使わない。
+     * 本人の自律を支える言い方で、理由（光・動き）を一言添える。
+     */
+    val gentleChecks = listOf(
+        "起きてる？" to "朝の光を浴びると、頭が少しずつ冴えてきます。",
+        "まだ眠い時間帯" to "起きてすぐの眠気は自然なこと。外の光が助けになります。",
+        "ゆっくり動きだす朝" to "少し歩くだけでも、体が目覚めてきます。",
+        "外の光まで、あと少し" to "光を浴びると、体内時計が朝に切り替わります。",
+        "ひと呼吸のあとに" to "立ち上がると、眠気が少しほどけます。"
+    )
+    const val GENTLE_FACT = "3分動きがないとアラームが鳴ります"
+    const val GENTLE_BUTTON = "起きてる"
+
+    /** 朝の間、静かに出し続ける常駐通知。題は次の1手、本文は外歩きの進み。 */
+    fun residentText(next: MorningStep, minutes: Int, target: Int) = stepTitle(next) to "外歩き $minutes / ${target}分"
+
+    /** 朝のTODOの手順。題・補助文・短いラベル・「次は」。 */
+    fun stepTitle(step: MorningStep) = when (step) {
+        MorningStep.CURTAIN -> "カーテンを開ける"
+        MorningStep.FACE -> "顔を洗う"
+        MorningStep.CLOTHES -> "着替える"
+        MorningStep.OUTSIDE -> MORNING_HEADLINE
+    }
+
+    fun stepHint(step: MorningStep) = when (step) {
+        MorningStep.CURTAIN -> "部屋が明るくなると自動でチェック"
+        MorningStep.FACE -> "鏡に映った顔でチェック。画像は保存しません"
+        MorningStep.CLOTHES -> ""
+        MorningStep.OUTSIDE -> "外を歩くと自動でチェック"
+    }
+
+    fun stepLabel(step: MorningStep) = when (step) {
+        MorningStep.CURTAIN -> "カーテン"
+        MorningStep.FACE -> "洗顔"
+        MorningStep.CLOTHES -> "着替え"
+        MorningStep.OUTSIDE -> "外へ"
+    }
+
+    const val GREETING = "おはよう"
+    const val CAMERA_BUTTON = "カメラを開く"
+    const val CAMERA_GUIDE = "外カメラを鏡に向けて、少し斜めから顔を映そう"
+    const val CLOTHES_BUTTON = "着替えた"
+    const val CLOSE = "閉じる"
+    const val BRIGHTNESS = "今の明るさ"
+
+    /** ウィジェット（朝）の見出し。 */
+    const val MORNING_HEADLINE = "外の光まで、あと少し"
 
     /** 予定時刻から30分を過ぎてもまだ起きていないときのアラーム通知の文面。 */
     fun lateText(remaining: Int) =

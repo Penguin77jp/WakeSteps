@@ -134,7 +134,7 @@ private fun StatsRow(ui: HomeUi, palette: Palette) {
  * それでも収まらないほど低い画面や大きな文字設定では、炎を元の大きさに戻してスクロールにする。
  */
 @Composable
-fun HomeScreen(ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit) {
+fun HomeScreen(ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, onMorning: (() -> Unit)? = null) {
     val palette = LocalPalette.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fits = maxHeight >= 640.dp && LocalDensity.current.fontScale <= 1.3f
@@ -147,15 +147,21 @@ fun HomeScreen(ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit) {
                     StreakHero(ui, palette, (maxHeight - text).coerceIn(0.dp, glowMax))
                 }
             } else StreakHero(ui, palette)
-            HomeCards(ui, recent, onSettings, palette)
+            HomeCards(ui, recent, onSettings, palette, onMorning)
         }
     }
 }
 
 @Composable
-private fun HomeCards(ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, palette: Palette) {
+private fun HomeCards(ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, palette: Palette, onMorning: (() -> Unit)?) {
     val day = isDaytime(ui)
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        // 朝のTODOを閉じたあと、ここから戻れる。
+        if (onMorning != null) {
+            Button(onClick = onMorning, modifier = Modifier.fillMaxWidth(), colors = accentButton(palette)) {
+                Text(com.wakesteps.Coach.MORNING_HEADLINE, fontWeight = FontWeight.Bold)
+            }
+        }
         if (!ui.settings.enabled) {
             Panel(palette, Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -312,47 +318,8 @@ fun AlarmContent(session: WakeSession, late: Boolean, onSilence: () -> Unit) {
     }
 }
 
-/** ③ 起床直後。外歩きの進捗と眠気。 */
 @Composable
-fun MorningScreen(ui: HomeUi, outdoorMinutes: Int, onSleepiness: (Int) -> Unit) {
-    val palette = DayPalette
-    val phase = ui.phase ?: return
-    val target = phase.target
-    ScreenBox(palette) {
-        Spacer(Modifier.height(40.dp))
-        val woke = phase.since.atZone(ui.now.zone)
-        val late = Duration.between(phase.scheduled, phase.since).toMinutes()
-        Text("${clock(woke)} 起床" + if (late > 0) " · 予定から${late}分" else "", color = palette.muted, fontSize = 14.sp)
-        Text("おはよう！", color = palette.text, fontSize = 40.sp, fontWeight = FontWeight.Bold)
-        Text("外の光を浴びに行こう", color = palette.text, fontSize = 20.sp)
-        Panel(palette, Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                ProgressRing(outdoorMinutes / target.toFloat(), palette.accent, Color(0xFFF4E6D4), 120.dp, 12.dp) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("$outdoorMinutes", color = palette.text, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                        Text("/ ${target}分", color = palette.muted, fontSize = 12.sp)
-                    }
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("外歩き", color = palette.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    val deadline = phase.since.plusSeconds(60 * 60).atZone(ui.now.zone)
-                    Text("続けて歩いた時間を数えます。${clock(deadline)} までに${target}分で今日の目標達成。",
-                        color = palette.muted, fontSize = 14.sp)
-                }
-            }
-        }
-        if (ui.today?.sleepiness == null) SleepinessCard(palette, onSleepiness)
-        Panel(palette, Modifier.fillMaxWidth()) {
-            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Flame(width = 22.dp, embers = false, dark = false)
-                Text("達成すれば ${ui.streak + 1}日連続", color = palette.text, fontSize = 14.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SleepinessCard(palette: Palette, onPick: (Int) -> Unit) {
+internal fun SleepinessCard(palette: Palette, onPick: (Int) -> Unit) {
     val tint = listOf(0xFFFFF4E3, 0xFFFFF0DB, 0xFFFCEBD8, 0xFFF3E6E6, 0xFFEAE4F0)
     Panel(palette, Modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

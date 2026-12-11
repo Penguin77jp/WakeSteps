@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_night" android:padding="16dp">
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" >
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" >
+<ImageView android:id="@+id/moon" android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/widget_moon" android:contentDescription="@null" />
+<TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="明日の朝" android:textColor="#B8BFD0" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1sp" android:layout_marginStart="6dp"/>
+</LinearLayout>
+<FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+<TextView android:id="@+id/time" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="7:30" android:textColor="#F3F1EA" android:textSize="54sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="28sp" android:autoSizeMaxTextSize="54sp" android:autoSizeStepGranularity="1sp" />
+<FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" >
+<TextView android:id="@+id/bedtime" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="布団の目安 23:30" android:textColor="#B8BFD0" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" />
+<TextView android:id="@+id/streak" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="12日連続" android:textColor="#FFD27A" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" />
+</LinearLayout>
+</LinearLayout>
+</FrameLayout>

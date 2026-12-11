@@ -222,6 +222,7 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
                 context.stopService(android.content.Intent(context, WakeService::class.java))
             }
         }
+        WidgetUpdater.update(context)
         return ChangeResult.Applied
     }
 

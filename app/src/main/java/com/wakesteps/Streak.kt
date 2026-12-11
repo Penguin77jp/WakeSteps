@@ -70,6 +70,10 @@ object OutdoorWalk {
         return null
     }
 
+    /** 直近3分がすべて歩行（1分 [WALKING_STEPS] 歩以上）なら、いま歩いている。 */
+    fun recentlyWalking(perMinute: List<Long>): Boolean =
+        perMinute.size >= 3 && perMinute.takeLast(3).all { it >= WALKING_STEPS }
+
     private fun runs(perMinute: List<Long>): List<IntRange> {
         val result = mutableListOf<IntRange>()
         var start = -1

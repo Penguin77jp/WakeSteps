@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_day" android:padding="16dp">
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:gravity="center" >
+<ImageView android:id="@+id/flame" android:layout_width="28dp" android:layout_height="34dp" android:src="@drawable/widget_flame" android:contentDescription="@null" />
+<TextView android:id="@+id/big" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="12" android:textColor="#2B2118" android:textSize="34sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:gravity="center"/>
+<TextView android:id="@+id/unit" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="日連続" android:textColor="#B4530A" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:gravity="center"/>
+<TextView android:id="@+id/totalLine" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="合計 48日" android:textColor="#6B5A49" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp" android:autoSizeMaxTextSize="12sp" android:autoSizeStepGranularity="1sp" android:gravity="center" android:layout_marginTop="4dp"/>
+</LinearLayout>
+</FrameLayout>

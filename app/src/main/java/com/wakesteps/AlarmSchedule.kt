@@ -25,6 +25,8 @@ private const val ACTION_REMINDER = "com.wakesteps.REMINDER"
 private const val ACTION_RESUME = "com.wakesteps.RESUME"
 private const val ACTION_OUTDOOR = "com.wakesteps.OUTDOOR"
 private const val ACTION_NOON = "com.wakesteps.NOON"
+private const val ACTION_CONFIRM = "com.wakesteps.CONFIRM"
+internal const val ACTION_AWAKE = "com.wakesteps.AWAKE"
 private val SYSTEM_ACTIONS = setOf(
     Intent.ACTION_LOCKED_BOOT_COMPLETED,
     Intent.ACTION_TIME_CHANGED,
@@ -69,7 +71,15 @@ class AlarmSchedule(private val context: Context) {
         schedule(ACTION_OUTDOOR, at.toEpochMilli())
     }
 
+    /** 二度寝の確認の第2段階。Doze で遅れないよう setAlarmClock で予約する。 */
+    fun scheduleConfirm(at: Long): Boolean = schedule(ACTION_CONFIRM, at)
+
+    fun cancelConfirm() = cancel(ACTION_CONFIRM)
+
+    fun cancelOutdoorCheck() = cancel(ACTION_OUTDOOR)
+
     fun cancelAll() {
+        cancel(ACTION_CONFIRM)
         cancel(ACTION_DAILY)
         cancel(ACTION_BEDTIME)
         cancel(ACTION_NOON)
@@ -77,6 +87,8 @@ class AlarmSchedule(private val context: Context) {
         cancelReminder()
         store.recordDaily(0)
         store.recordBedtime(0)
+        store.clearConfirm()
+        MorningFlow.end(context)
     }
 
     fun ensureDaily() = store.locked {
@@ -88,6 +100,8 @@ class AlarmSchedule(private val context: Context) {
         if (store.outdoorPhase != null && pending(ACTION_OUTDOOR) == null) {
             scheduleOutdoorCheck(Instant.now().plusSeconds(60))
         }
+        store.confirm?.let { if (pending(ACTION_CONFIRM) == null) scheduleConfirm(maxOf(it.fireAt, System.currentTimeMillis() + 1_000L)) }
+        MorningService.sync(context)
         store.session?.let { session ->
             if (pending(ACTION_REMINDER) == null) {
                 val remaining = session.reminderAt - System.currentTimeMillis()
@@ -146,16 +160,24 @@ class AlarmSchedule(private val context: Context) {
 
 class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_OUTDOOR || intent.action == ACTION_NOON) {
+        if (intent.action == ACTION_AWAKE) {
+            MorningFlow.answer(context)
+            return
+        }
+        if (intent.action == ACTION_OUTDOOR || intent.action == ACTION_NOON || intent.action == ACTION_CONFIRM) {
             val result = goAsync()
             val app = context.applicationContext
             CoroutineScope(Dispatchers.IO).launch {
                 try {
                     withTimeoutOrNull(9_000) {
-                        if (intent.action == ACTION_NOON) {
-                            AlarmSchedule(app).scheduleNoon()
-                            OutdoorCheck.noon(app)
-                        } else OutdoorCheck.run(app)
+                        when (intent.action) {
+                            ACTION_NOON -> {
+                                AlarmSchedule(app).scheduleNoon()
+                                OutdoorCheck.noon(app)
+                            }
+                            ACTION_CONFIRM -> MorningFlow.confirmFired(app)
+                            else -> OutdoorCheck.run(app)
+                        }
                     }
                 } finally {
                     result.finish()
@@ -210,6 +232,13 @@ class AlarmReceiver : BroadcastReceiver() {
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
                 schedule.reschedule(settings)
                 if (store.outdoorPhase != null) schedule.scheduleOutdoorCheck(Instant.now().plusSeconds(60))
+                // 再起動・更新で予約と通知が消えるので、確認が保留中なら第2段階を残り時間で予約し直す。
+                store.confirm?.let {
+                    schedule.scheduleConfirm(maxOf(it.fireAt, System.currentTimeMillis() + 1_000L))
+                    MorningFlow.postGentle(context, it)
+                }
+                MorningService.sync(context)
+                WidgetUpdater.update(context)
                 if (session != null) {
                     val rebooted = intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED
                     val remaining = if (rebooted) {

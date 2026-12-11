@@ -42,11 +42,20 @@ android {
 
 dependencies {
     testImplementation("junit:junit:4.13.2")
+    // 単体テストでは android.jar の org.json は動かないので、本物を入れる。
+    testImplementation("org.json:json:20250517")
     implementation(platform("androidx.compose:compose-bom:2025.10.01"))
     implementation("androidx.activity:activity-compose:1.11.0")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // 朝の手順の「顔を洗う」。外カメラで鏡に映った顔を端末内で検出する（画像は保存しない）。
+    val camerax = "1.5.1"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("com.google.mlkit:face-detection:16.1.7")
     // Android Studio のプレビュー用。debug ビルドだけに入れ、配布するアプリには含めない。
     debugImplementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")

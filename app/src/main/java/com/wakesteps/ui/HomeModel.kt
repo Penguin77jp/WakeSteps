@@ -103,13 +103,12 @@ fun stats(records: List<DayRecord>, today: LocalDate): Stats {
  * 起床時刻から夕方（18:00）までは明るいテーマ、それ以外は暗いテーマ。
  * 夜に明るい画面を見ると眠気が遠のくので、夕方からは暗くする。
  */
-fun isDaytime(ui: HomeUi): Boolean {
-    val time = ui.now.toLocalTime()
-    val wake = ui.settings.wakeTime(ui.now.toLocalDate())
-    return time >= wake && time < EVENING
-}
+fun isDaytime(ui: HomeUi): Boolean =
+    isDaytime(ui.now.toLocalTime(), ui.settings.wakeTime(ui.now.toLocalDate()))
 
-private val EVENING: LocalTime = LocalTime.of(18, 0)
+fun isDaytime(time: LocalTime, wake: LocalTime): Boolean = time >= wake && time < EVENING
+
+val EVENING: LocalTime = LocalTime.of(18, 0)
 
 /** 設定で選ぶテーマ。自動は起床時刻から18時まで明るく、それ以外は暗くする。 */
 enum class ThemeMode(val label: String) { AUTO("自動"), LIGHT("ライト"), DARK("ダーク") }

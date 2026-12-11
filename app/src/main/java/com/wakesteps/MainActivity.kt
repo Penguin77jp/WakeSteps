@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.viewModels
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -52,12 +53,13 @@ import com.wakesteps.ui.AlarmContent
 import com.wakesteps.ui.CelebrateScreen
 import com.wakesteps.ui.HomeScreen
 import com.wakesteps.ui.HomeUi
-import com.wakesteps.ui.MorningScreen
+import com.wakesteps.ui.MorningTodo
 import com.wakesteps.ui.OnboardingScreen
 import com.wakesteps.ui.PermissionItem
 import com.wakesteps.ui.ProposalContent
 import com.wakesteps.ui.RecoveryScreen
 import com.wakesteps.ui.Screen
+import com.wakesteps.ui.MusicSyncModel
 import com.wakesteps.ui.SettingsActions
 import com.wakesteps.ui.SettingsScreen
 import com.wakesteps.ui.loadHome
@@ -73,6 +75,7 @@ class MainActivity : ComponentActivity() {
     private val schedule by lazy { AlarmSchedule(this) }
     private val repository by lazy { WakeRepository(this) }
     private var lastHealthGrants: Set<String>? = null
+    private val music: MusicSyncModel by viewModels()
     private var ui by mutableStateOf<HomeUi?>(null)
     private var exactAllowed by mutableStateOf(false)
     private var activityAllowed by mutableStateOf(false)
@@ -81,6 +84,9 @@ class MainActivity : ComponentActivity() {
     private var fullScreenAllowed by mutableStateOf(true)
     private var healthAvailable by mutableStateOf(false)
     private var usageAllowed by mutableStateOf(false)
+    private var overlayAllowed by mutableStateOf(false)
+    private var cameraAllowed by mutableStateOf(false)
+    private var morningClosed by mutableStateOf(false)
     private var message by mutableStateOf("")
     private var chosenSound by mutableStateOf<String?>(null)
     private var tab by mutableStateOf(Tab.HOME)
@@ -122,6 +128,12 @@ class MainActivity : ComponentActivity() {
             pendingSave = null
             message = "Health Connect で歩数とバックグラウンド読み取りを許可してください。"
         }
+    }
+
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        refreshState()
+        // 拒否済みで画面が出ないときは、アプリの設定へ案内する。
+        if (!it && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) openAppSettings()
     }
 
     private val ringtonePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -221,13 +233,19 @@ class MainActivity : ComponentActivity() {
                     Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
                         when (tab) {
                             Tab.HOME -> when (screen) {
-                                Screen.MORNING -> MorningScreen(state, outdoorMinutes, ::recordSleepiness)
+                                // 朝の外歩き中は朝のTODOと同じ画面。「閉じる」でホームへ、ホームから戻れる。
+                                Screen.MORNING -> if (morningClosed) HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }) {
+                                    morningClosed = false
+                                } else MorningTodo(onClose = {
+                                    MorningLauncher.dismissed(this@MainActivity)
+                                    morningClosed = true
+                                }, onEnd = ::refreshState)
                                 Screen.RECOVERY -> RecoveryScreen(state, outdoorMinutes, ::recordSleepiness)
                                 Screen.CELEBRATE -> CelebrateScreen(state) {
                                     store.preferences.edit().putString("celebrated_date", state.now.toLocalDate().toString()).apply()
                                     refreshState()
                                 }
-                                else -> HomeScreen(state, recentForHome) { tab = Tab.SETTINGS }
+                                else -> HomeScreen(state, recentForHome, { tab = Tab.SETTINGS })
                             }
                             Tab.EXERCISE -> ExerciseScreen(exercise, ExerciseActions(
                                 onStart = {
@@ -255,12 +273,14 @@ class MainActivity : ComponentActivity() {
                                     refreshGymRecords()
                                 }
                             ))
-                            Tab.SETTINGS -> SettingsScreen(state, soundTitle(), chosenSound, missingPermissions(), message, store.sheetUrl, syncStatus, usageAllowed, theme, SettingsActions(
+                            Tab.SETTINGS -> SettingsScreen(state, soundTitle(), chosenSound, missingPermissions(), optionalPermissions(), message, store.sheetUrl, syncStatus, usageAllowed, theme, music, SettingsActions(
                                 onBack = { tab = Tab.HOME },
                                 onSave = { save(it) },
                                 onPickSound = ::chooseSound,
                                 onRevert = { report(repository.revert(it), "元に戻しました。") },
                                 onFixPermissions = { save(state.settings.copy(enabled = true)) },
+                                onOverlay = ::openOverlaySettings,
+                                onCamera = ::requestCamera,
                                 onTestUrl = ::testSheetUrl,
                                 onUsageAccess = { openUsageAccess { startActivity(it) } },
                                 onCheckUpdate = { checkAppUpdate(manual = true) },
@@ -290,6 +310,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        // 画面を離れたら同期は取りやめる（回転では続ける）。
+        if (!isChangingConfigurations) music.close()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -418,6 +444,8 @@ class MainActivity : ComponentActivity() {
         activityAllowed = canStartHealthService(this)
         notificationsAllowed = canNotify(this)
         usageAllowed = PhoneUsage.granted(this)
+        overlayAllowed = Settings.canDrawOverlays(this)
+        cameraAllowed = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         fullScreenAllowed = Build.VERSION.SDK_INT < 34 ||
             getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
     }
@@ -472,6 +500,28 @@ class MainActivity : ComponentActivity() {
         add(PermissionItem("アラームとリマインダー", "設定した時刻ちょうどに鳴らします", exactAllowed))
         if (PhoneUsage.supported) add(PermissionItem("使用状況へのアクセス", "画面のオン・オフから前夜の最終利用時刻を推定します", usageAllowed))
         add(PermissionItem("ロック画面に全画面で表示", "ロック中でも残り歩数を大きく出します", fullScreenAllowed))
+    }
+
+    /** 任意の許可。無くてもアラームは動く（画面の自動表示は通知で代わりにし、顔を洗うは手動チェックになる）。 */
+    private fun optionalPermissions(): List<PermissionItem> = listOf(
+        PermissionItem("他のアプリの上に表示", "画面を点けたときに朝の手順を出します", overlayAllowed),
+        PermissionItem("カメラ", "鏡に映った顔で「顔を洗う」をチェックします。画像は保存しません", cameraAllowed)
+    )
+
+    private fun openOverlaySettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+        } catch (_: ActivityNotFoundException) {
+            message = "この端末では「他のアプリの上に表示」の設定画面を開けません。"
+        }
+    }
+
+    private fun requestCamera() {
+        if (cameraAllowed) openAppSettings() else cameraPermission.launch(Manifest.permission.CAMERA)
+    }
+
+    private fun openAppSettings() {
+        runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
     }
 
     private fun missingPermissions(): List<String> = buildList {

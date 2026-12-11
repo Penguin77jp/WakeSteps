@@ -16,6 +16,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -38,6 +39,8 @@ private const val TRACKING_CHANNEL = "wake_alarm"
 private const val COMPLETE_CHANNEL = "wake_complete"
 private const val TRACKING_ID = 1
 private const val COMPLETE_ID = 2
+private const val FADE_START = 0.1f
+private const val FADE_MS = 18_000L
 
 class WakeService : Service() {
     private lateinit var store: WakeStore
@@ -47,6 +50,9 @@ class WakeService : Service() {
     private var vibrator: Vibrator? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tracking: Job? = null
+    private var fade: Job? = null
+    /** 今の音を鳴らし始めたときの鳴動回数。回数が増えたら新しい上限で10%から上げ直す。 */
+    private var fadeRings = 0
     private var client: HealthConnectClient? = null
 
     override fun onCreate() {
@@ -132,37 +138,52 @@ class WakeService : Service() {
         val schedule = AlarmSchedule(this)
         schedule.cancelReminder()
         schedule.scheduleOutdoorCheck(reachedAt.plus(java.time.Duration.ofMinutes(5)))
+        MorningService.sync(this)
+        WidgetUpdater.update(this)
         stopSound()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        val (title, text) = Coach.wakeText(store.settings.outdoorMin)
-        notifications.notify(
-            COMPLETE_ID,
-            Notification.Builder(this, COMPLETE_CHANNEL)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(title)
-                .setContentText(text)
-                .setStyle(Notification.BigTextStyle().bigText(text))
-                .setContentIntent(openApp(this))
-                .setAutoCancel(true)
-                .build()
-        )
+        // 30歩では祝わない。音を止めて、静かな常駐通知（MorningService）と朝のTODOに引き継ぐ。
+        notifications.cancel(COMPLETE_ID)
+        if (getSystemService(PowerManager::class.java).isInteractive) MorningLauncher.tryShow(this)
         stopSelf()
     }
 
     private fun ring() {
-        if (player != null || ringtone != null) return
-        notifications.cancel(COMPLETE_ID)
         // 回を重ねるごとに少しずつ強くする。最初から最大音量だとアプリが嫌われる。
         val rings = store.session?.let { store.records[it.date]?.ringCount } ?: 1
-        val volume = (0.4f + 0.2f * (rings - 1)).coerceAtMost(1f)
+        val limit = limitFor(rings)
+        if (player != null || ringtone != null) {
+            // 鳴りっぱなしで再通知が来たら、新しい上限で10%から上げ直す。
+            if (rings != fadeRings) {
+                if (rings >= 2 && vibrator == null) vibrate()
+                startFade(rings, limit)
+            }
+            return
+        }
+        notifications.cancel(COMPLETE_ID)
         if (rings >= 2) vibrate()
+        // 同期した「通常」の曲があればそれを。無い・鳴らせないときは設定の音、さらに標準の音。
+        player = Music.play(this, MUSIC_NORMAL, store, alarmAudio(), FADE_START, ::onTrackError)
+        if (player != null) startFade(rings, limit) else startDefaultSound(rings, limit)
+    }
+
+    private fun limitFor(rings: Int) = (0.4f + 0.2f * (rings - 1)).coerceAtMost(1f)
+
+    /** 曲の再生が途中で失敗したとき。無音にならないよう、設定の音か標準の音に切り替える。 */
+    private fun onTrackError() {
+        player?.release()
+        player = null
+        if (ringtone == null && store.session?.ringing == true) startDefaultSound(fadeRings, limitFor(fadeRings))
+    }
+
+    private fun startDefaultSound(rings: Int, limit: Float) {
         val sound = store.settings.soundUri
         if (sound != null && Build.VERSION.SDK_INT >= 28) {
             val selected = try {
                 RingtoneManager.getRingtone(this, Uri.parse(sound))?.apply {
                     audioAttributes = alarmAudio()
                     isLooping = true
-                    this.volume = volume
+                    this.volume = FADE_START
                     play()
                 }
             } catch (_: SecurityException) {
@@ -170,6 +191,7 @@ class WakeService : Service() {
             }
             if (selected?.isPlaying == true) {
                 ringtone = selected
+                startFade(rings, limit)
                 return
             }
             selected?.stop()
@@ -177,8 +199,26 @@ class WakeService : Service() {
         player = MediaPlayer.create(this, R.raw.wake_alarm, alarmAudio(), 0)?.apply {
             setWakeMode(this@WakeService, PowerManager.PARTIAL_WAKE_LOCK)
             isLooping = true
-            setVolume(volume, volume)
+            setVolume(FADE_START, FADE_START)
             start()
+        }
+        startFade(rings, limit)
+    }
+
+    /** 音量を 10% から [limit] まで18秒で滑らかに上げる。突然の大音量で驚かないように。 */
+    private fun startFade(rings: Int, limit: Float) {
+        fade?.cancel()
+        fadeRings = rings
+        fade = scope.launch {
+            val started = SystemClock.elapsedRealtime()
+            while (isActive) {
+                val elapsed = SystemClock.elapsedRealtime() - started
+                val volume = fadeVolume(elapsed, FADE_MS, FADE_START, limit)
+                player?.setVolume(volume, volume)
+                if (Build.VERSION.SDK_INT >= 28) ringtone?.volume = volume
+                if (elapsed >= FADE_MS) break
+                delay(200)
+            }
         }
     }
 
@@ -194,6 +234,9 @@ class WakeService : Service() {
     }
 
     private fun stopSound() {
+        fade?.cancel()
+        fade = null
+        fadeRings = 0
         ringtone?.stop()
         ringtone = null
         vibrator?.cancel()
@@ -259,13 +302,7 @@ class WakeService : Service() {
             NotificationChannel(TRACKING_CHANNEL, "アラーム・歩数計測", NotificationManager.IMPORTANCE_HIGH)
                 .apply { setSound(null, null) }
         )
-        val soundName = resources.getResourceEntryName(R.raw.wake_chime)
-        val chime = Uri.parse("android.resource://$packageName/raw/$soundName")
-        notifications.createNotificationChannel(
-            NotificationChannel(COMPLETE_CHANNEL, "起床達成", NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(chime, alarmAudio())
-            }
-        )
+        notifications.deleteNotificationChannel(COMPLETE_CHANNEL)
     }
 
     private fun alarmAudio() = AudioAttributes.Builder()

@@ -25,7 +25,7 @@ updated: 2026-12-01
 - `guide`：この文書
 - `settings`：現在の設定。健康ルールには変更できる範囲（min / max / step_limit）と根拠があります。運用設定は rationale に値の形式が書いてあります。
 - `log`：1日1行の記録
-  - 起床：`success`（成功日か）、`goal_reached_at`（起きた時刻）、`minutes_to_goal`、`ring_count`、`outdoor_minutes`、`outdoor_goal`（その日の外歩きの目標。小さく再開する日は5）、`second_sleep_alarms`（二度寝チェックで鳴った回数）、`recovery_walk`（正午までに外を歩けたか）、`streak`（連続日数）、`total_success`（合計日数。連続が切れても減らない）、`freeze_used`、`rest_day`
+  - 起床：`success`（成功日か）、`goal_reached_at`（起きた時刻）、`minutes_to_goal`、`ring_count`、`outdoor_minutes`、`outdoor_goal`（その日の外歩きの目標。小さく再開する日は5）、`second_sleep_alarms`（起きたあとに動きが止まり、優しい確認にも応えず、鳴らし直した回数）、`recovery_walk`（正午までに外を歩けたか）、`streak`（連続日数）、`total_success`（合計日数。連続が切れても減らない）、`freeze_used`、`rest_day`
   - 睡眠：`sleepiness`（起床後の眠気。1 すっきり〜5 とても眠い）、`sleep_start` / `sleep_end`、`phone_last_use`（前夜に最後にスマホを使った時刻。就寝の目安）
   - 運動：`steps_day`、`active_min`（1分100歩以上の分数）、`gym_count`、`gym_min`、`gym_start`、`gym_end`、`gym_end_estimated`（止め忘れで終了時刻が推定）、`other_exercise_min`、`week_mode`（その週の気分：light / normal / hard）、`week_active_min`（その週の累計）
   - つまずき：`stumble_wake`（起床のつまずきの段階 0〜4）、`stumble_activity`（運動のつまずきの段階 0〜3）
@@ -137,7 +137,7 @@ updated: 2026-12-01
 - 健康ルールは、少なくとも直近7日分のアプリの記録がそろってから提案してください。変えたら、次の7日間は効果を見てから次を考えます。
 - 目安：
   - 起床が続いていて眠気が低い（2以下が多い） → 起床時刻を、私が目指す時刻に向けて15分動かす
-  - 眠気が高い（4以上が多い）、または二度寝チェックが多い → 起床時刻は動かさず、`sleep_window_min` を増やすか、`realarm_min` を短くする
+  - 眠気が高い（4以上が多い）、または二度寝で鳴らし直した回数が多い → 起床時刻は動かさず、`sleep_window_min` を増やすか、`realarm_min` を短くする
   - 休日だけできない日が多い → `wake_weekend` を平日に15分近づける
   - 外歩きがいつも目標の倍以上 → `outdoor_min` を5分上げる。いつも届かない → 5分下げる
   - 4週の平均がずっと「がっつり」の幅を超え、眠気も低い → `weekly_active_min` を30分上げる案。ずっと「軽め」にも届かない → 30分下げる案

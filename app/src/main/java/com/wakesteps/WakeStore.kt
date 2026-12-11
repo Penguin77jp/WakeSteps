@@ -29,10 +29,16 @@ data class OutdoorPhase(
     val since: Instant,
     val scheduled: Instant,
     val target: Int,
-    val sleepChecked: Boolean,
+    /** 直近の起床セッションが終わった時刻。二度寝で鳴らし直すと since は最初の起床に戻るので、監視の起点にはこちらも使う。 */
+    val lastWake: Instant,
     val nudged: Boolean,
-    val missNotified: Boolean
+    val missNotified: Boolean,
+    /** 最後に数えた外歩きの分数（同じ日なら二度寝で鳴らし直しても残す）。 */
+    val minutes: Int
 )
+
+/** 二度寝の優しい確認の保留状態。[fireAt] に無反応なら二度寝と確定する。 */
+data class GentleConfirm(val startedAt: Long, val fireAt: Long, val text: Int)
 
 class WakeStore(context: Context) {
     val preferences = context.createDeviceProtectedStorageContext()
@@ -83,11 +89,108 @@ class WakeStore(context: Context) {
                 since = Instant.ofEpochMilli(preferences.getLong("outdoor_since", 0)),
                 scheduled = Instant.ofEpochMilli(preferences.getLong("outdoor_scheduled", 0)),
                 target = preferences.getInt("outdoor_target", 10),
-                sleepChecked = preferences.getBoolean("outdoor_sleep_checked", false),
-                nudged = preferences.getBoolean("outdoor_nudged", false),
-                missNotified = preferences.getBoolean("outdoor_miss_notified", false)
+                lastWake = Instant.ofEpochMilli(preferences.getLong("outdoor_guard_since", preferences.getLong("outdoor_since", 0))),
+                // 通知済みの印は日付ごとに持つ。二度寝で外歩きの判定をやり直しても、同じ日に同じ通知を重ねない。
+                nudged = preferences.getString("nudged_date", null) == date.toString(),
+                missNotified = preferences.getString("miss_notified_date", null) == date.toString(),
+                minutes = if (preferences.getString("outdoor_minutes_date", null) == date.toString())
+                    preferences.getInt("outdoor_minutes", 0) else 0
             )
         }
+
+    val confirm: GentleConfirm?
+        get() {
+            val started = preferences.getLong("confirm_started", 0)
+            if (started == 0L) return null
+            return GentleConfirm(started, preferences.getLong("confirm_fire", 0), preferences.getInt("confirm_text", 0))
+        }
+
+    /** 「起きてる」と応えてから、この時刻までは確認し直さない。 */
+    val awakeUntil: Instant? get() = preferences.getLong("awake_until", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+
+    /** 最近使った優しい確認の文面の番号（古い順）。 */
+    fun recent(kind: String): List<Int> =
+        preferences.getString("recent_$kind", "")!!.split(",").mapNotNull { it.toIntOrNull() }
+
+    fun used(kind: String, index: Int) {
+        preferences.edit().putString("recent_$kind", (recent(kind) + index).takeLast(3).joinToString(",")).apply()
+    }
+
+    /** 最近鳴らした同期済みの曲の sha256（古い順）。静か・通常は別々に覚える。 */
+    fun recentTracks(kind: String): List<String> =
+        preferences.getString("recent_track_$kind", "")!!.split(",").filter { it.isNotEmpty() }
+
+    fun usedTrack(kind: String, sha256: String) {
+        preferences.edit().putString("recent_track_$kind", (recentTracks(kind) + sha256).takeLast(3).joinToString(",")).apply()
+    }
+
+    /** PC の固定IDごとのペアリング用トークン（端末保護の prefs。バックアップ対象外）。 */
+    fun musicToken(pcId: String): String? = preferences.getString("music_token_$pcId", null)
+
+    fun saveMusicToken(pcId: String, token: String) {
+        preferences.edit().putString("music_token_$pcId", token).apply()
+    }
+
+    fun forgetMusicToken(pcId: String) {
+        preferences.edit().remove("music_token_$pcId").apply()
+    }
+
+    /** 最後に同期した PC。 */
+    internal var lastMusicPc: MusicPc?
+        get() = preferences.getString("music_last_pc", null)?.let {
+            runCatching { JSONObject(it).let { j -> MusicPc(j.getString("id"), j.getString("name"), j.getString("host"), j.getInt("port")) } }
+                .getOrNull()?.takeIf { pc -> MusicProtocol.isPrivateHost(pc.host) }
+        }
+        set(pc) {
+            preferences.edit().putString(
+                "music_last_pc",
+                pc?.let { JSONObject().put("id", it.id).put("name", it.name).put("host", it.host).put("port", it.port).toString() }
+            ).apply()
+        }
+
+    internal fun startConfirm(now: Long, fireAt: Long, text: Int) = locked {
+        preferences.edit().putLong("confirm_started", now).putLong("confirm_fire", fireAt).putInt("confirm_text", text).persist()
+    }
+
+    internal fun clearConfirm() = locked {
+        preferences.edit().clearConfirm().persist()
+    }
+
+    /** 「起きてる」への応答。確認を取り消し、10分は確認し直さない。 */
+    internal fun answerAwake(now: Long) = locked {
+        preferences.edit().clearConfirm().putLong("awake_until", now + SleepWatch.COOLDOWN_MIN * 60_000L).persist()
+    }
+
+    /** 朝のTODOのチェック。日付ごとに持つ。外歩きの達成か正午で消え、二度寝で鳴らし直しても同じ日なら残る。 */
+    val checklist: Set<MorningStep>
+        get() = MorningRoutine.load(
+            preferences.getString("todo_date", null)?.let(LocalDate::parse),
+            MorningRoutine.decode(preferences.getString("todo_done", null)), LocalDate.now()
+        )
+
+    internal fun checkStep(step: MorningStep) = locked {
+        preferences.edit().putString("todo_date", LocalDate.now().toString())
+            .putString("todo_done", MorningRoutine.encode(checklist + step)).persist()
+    }
+
+    /** 朝のTODOを閉じた時刻。10分は自動で出さない。 */
+    var morningDismissedAt: Instant?
+        get() = preferences.getLong("morning_dismissed", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+        set(value) { preferences.edit().putLong("morning_dismissed", value?.toEpochMilli() ?: 0).apply() }
+
+    /** 直近3分ずっと歩いていた（定期確認の結果）。この時刻まで有効。 */
+    var walkingUntil: Instant?
+        get() = preferences.getLong("walking_until", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+        set(value) { preferences.edit().putLong("walking_until", value?.toEpochMilli() ?: 0).apply() }
+
+    internal fun saveOutdoorMinutes(date: LocalDate, minutes: Int) {
+        preferences.edit().putString("outdoor_minutes_date", date.toString()).putInt("outdoor_minutes", minutes).apply()
+    }
+
+    private fun SharedPreferences.Editor.clearChecklist() = remove("todo_date").remove("todo_done").remove("walking_until")
+
+    private fun SharedPreferences.Editor.clearConfirm() =
+        remove("confirm_started").remove("confirm_fire").remove("confirm_text")
 
     /** 同期先の Apps Script URL。アプリで入力した値を優先し、なければビルド時の値。 */
     val sheetUrl: String
@@ -218,15 +321,15 @@ class WakeStore(context: Context) {
             .putLong("outdoor_since", wokeAt.toEpochMilli())
             .putLong("outdoor_scheduled", scheduled.toEpochMilli())
             .putInt("outdoor_target", settings.outdoorMin)
-            .putBoolean("outdoor_sleep_checked", firstWake != null)
-            .putBoolean("outdoor_nudged", false)
-            .putBoolean("outdoor_miss_notified", false)
+            .putLong("outdoor_guard_since", reachedAt.toEpochMilli())
             .putRecords(log.values).persist()
         true
     }
 
-    internal fun markOutdoor(flag: String) {
-        preferences.edit().putBoolean(flag, true).persist()
+    /** [flag]（nudged_date / miss_notified_date）に外歩きの日付を記録する。 */
+    internal fun markOutdoor(flag: String) = locked {
+        val date = outdoorPhase?.date ?: return@locked
+        preferences.edit().putString(flag, date.toString()).persist()
     }
 
     /** 外歩きの判定を終える。[reachedAt] が null なら未達。成功でない到達はリカバリー散歩として記録する。 */
@@ -238,7 +341,7 @@ class WakeStore(context: Context) {
                 recoveryWalk = if (success) null else reachedAt != null
             )
         }
-        preferences.edit().clearOutdoor().putRecords(log.values).persist()
+        preferences.edit().clearOutdoor().clearConfirm().clearChecklist().remove("awake_until").putRecords(log.values).persist()
     }
 
     /** 外歩きの判定がなかった日（アラームが鳴らなかった、正午まで起きなかった等）のリカバリー散歩を記録する。 */
@@ -262,7 +365,7 @@ class WakeStore(context: Context) {
 
         )
         val current = settings
-        preferences.edit().clearOutdoor().putLong("session", now)
+        preferences.edit().clearOutdoor().clearConfirm().putLong("session", now)
             .putLong("started_at", now)
             .putString("session_date", phase.date.toString())
             .putString("session_wake", wake.toString())
@@ -273,12 +376,17 @@ class WakeStore(context: Context) {
         session
     }
 
+    /** 確認が保留中のときだけ二度寝として鳴らし直す。応答と競合したら null。 */
+    internal fun rewakeIfPending(now: Long): WakeSession? = locked {
+        if (confirm == null) null else rewake(now)
+    }
+
     private fun SharedPreferences.Editor.clearOutdoor() = remove("outdoor_date").remove("outdoor_since")
-        .remove("outdoor_scheduled").remove("outdoor_target").remove("outdoor_sleep_checked")
-        .remove("outdoor_nudged").remove("outdoor_miss_notified")
+        .remove("outdoor_scheduled").remove("outdoor_target").remove("outdoor_guard_since")
 
     internal fun clearSession() {
-        preferences.edit().clearOutdoor().remove("session").remove("reminder_at").remove("reminder_elapsed")
+        preferences.edit().clearOutdoor().clearConfirm().clearChecklist().remove("awake_until")
+            .remove("session").remove("reminder_at").remove("reminder_elapsed")
             .putBoolean("ringing", false).putBoolean("completed", false).persist()
     }
 

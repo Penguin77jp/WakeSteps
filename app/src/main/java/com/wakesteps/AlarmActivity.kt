@@ -42,7 +42,11 @@ class AlarmActivity : ComponentActivity() {
 
     private fun refresh() {
         session = store.session
-        if (session == null) finish()
+        if (session == null) {
+            // 起床の歩数に届いたら、そのまま朝のTODOへつなぐ。
+            if (store.outdoorPhase != null) startActivity(MorningLauncher.screen(this))
+            finish()
+        }
     }
 
     override fun onDestroy() {
