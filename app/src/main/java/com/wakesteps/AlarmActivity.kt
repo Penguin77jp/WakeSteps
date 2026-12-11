@@ -1,0 +1,52 @@
+package com.wakesteps
+
+import android.content.SharedPreferences
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.wakesteps.ui.AlarmContent
+import java.time.ZoneId
+
+/** ロック画面の上に全画面で出すアラーム。見るのは残り歩数だけ。起床すると自動で閉じる。 */
+class AlarmActivity : ComponentActivity() {
+    private val store by lazy { WakeStore(this) }
+    private var session by mutableStateOf<WakeSession?>(null)
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refresh() }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        refresh()
+        store.preferences.registerOnSharedPreferenceChangeListener(listener)
+        setContent {
+            val active = session ?: return@setContent
+            val late = System.currentTimeMillis() > active.date.atTime(active.scheduledWake)
+                .atZone(ZoneId.systemDefault()).plusMinutes(30).toInstant().toEpochMilli()
+            AlarmContent(active, late) { WakeService.silence(this, active.id) }
+        }
+    }
+
+    private fun refresh() {
+        session = store.session
+        if (session == null) finish()
+    }
+
+    override fun onDestroy() {
+        store.preferences.unregisterOnSharedPreferenceChangeListener(listener)
+        super.onDestroy()
+    }
+}

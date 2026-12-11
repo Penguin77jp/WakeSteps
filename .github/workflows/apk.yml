@@ -1,0 +1,83 @@
+name: Publish Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wakesteps-apk
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install Android SDK
+        run: sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+
+      - name: Test and build
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          bash ./gradlew --no-daemon testDebugUnitTest assembleRelease \
+            "-PwakestepsVersionCode=$((100 + VERSION_CODE))" \
+            "-PwakestepsUpdateRepository=$GITHUB_REPOSITORY"
+
+      - name: Sign and verify the APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.WAKESTEPS_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.WAKESTEPS_KEYSTORE_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.WAKESTEPS_SIGNER_SHA256 }}
+        shell: bash
+        run: |
+          test -n "$KEYSTORE_BASE64" && test -n "$KEYSTORE_PASSWORD" && test -n "$EXPECTED_SIGNER"
+          keystore=$(mktemp)
+          trap 'rm -f "$keystore"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$apksigner" sign --ks "$keystore" --ks-type PKCS12 --ks-key-alias wakesteps \
+            --ks-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false \
+            --out WakeSteps.apk app/build/outputs/apk/release/app-release-unsigned.apk
+          certificate=$("$apksigner" verify --print-certs WakeSteps.apk | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')
+          test "$certificate" = "$EXPECTED_SIGNER"
+
+      - name: Publish on GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_NUMBER: ${{ github.run_number }}
+        shell: bash
+        run: |
+          version=$((100 + RUN_NUMBER))
+          tag="apk-$version"
+          existing=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null || true)
+          if [[ "$existing" == false ]]; then
+            exit 0
+          fi
+          latest=$(gh release list --limit 20 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          if [[ "$latest" =~ ^apk-([0-9]+)$ ]] && (( BASH_REMATCH[1] > version )); then
+            exit 0
+          fi
+          if [[ "$existing" == true ]]; then
+            gh release upload "$tag" WakeSteps.apk --clobber
+            gh release edit "$tag" --draft=false --latest
+          else
+            gh release create "$tag" WakeSteps.apk --target "$GITHUB_SHA" --latest \
+              --title "WakeSteps 1.0.$version" --notes "Android APK built from $GITHUB_SHA."
+          fi

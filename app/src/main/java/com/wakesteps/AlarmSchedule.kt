@@ -1,0 +1,252 @@
+package com.wakesteps
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.SystemClock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
+import java.time.ZonedDateTime
+
+private const val ACTION_BEDTIME = "com.wakesteps.BEDTIME"
+private const val ACTION_DAILY = "com.wakesteps.DAILY"
+private const val ACTION_REMINDER = "com.wakesteps.REMINDER"
+private const val ACTION_RESUME = "com.wakesteps.RESUME"
+private const val ACTION_OUTDOOR = "com.wakesteps.OUTDOOR"
+private const val ACTION_NOON = "com.wakesteps.NOON"
+private val SYSTEM_ACTIONS = setOf(
+    Intent.ACTION_LOCKED_BOOT_COMPLETED,
+    Intent.ACTION_TIME_CHANGED,
+    Intent.ACTION_TIMEZONE_CHANGED,
+    Intent.ACTION_MY_PACKAGE_REPLACED
+)
+private const val TRIGGER_AT = "trigger_at"
+private const val SESSION_ID = "session_id"
+
+class AlarmSchedule(private val context: Context) {
+    private val alarms = context.getSystemService(AlarmManager::class.java)
+    private val store = WakeStore(context)
+
+    fun canSchedule() = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+
+    fun scheduleDaily(settings: AlarmSettings): Boolean {
+        val at = settings.nextWake(ZonedDateTime.now()).toInstant().toEpochMilli()
+        if (!schedule(ACTION_DAILY, at)) return false
+        store.recordDaily(at)
+        return true
+    }
+
+    fun scheduleBedtime(settings: AlarmSettings): Boolean {
+        val at = settings.nextBedtimeReminder(ZonedDateTime.now()).toInstant().toEpochMilli()
+        if (!schedule(ACTION_BEDTIME, at)) return false
+        store.recordBedtime(at)
+        return true
+    }
+
+    fun reschedule(settings: AlarmSettings): Boolean =
+        (scheduleDaily(settings) && scheduleBedtime(settings)).also { if (it) scheduleNoon() }
+
+    /** 毎日正午：リカバリー散歩の締め切り。 */
+    fun scheduleNoon() {
+        val now = ZonedDateTime.now()
+        var at = now.with(RECOVERY_DEADLINE)
+        if (!at.isAfter(now)) at = at.plusDays(1)
+        schedule(ACTION_NOON, at.toInstant().toEpochMilli())
+    }
+
+    fun scheduleOutdoorCheck(at: Instant) {
+        schedule(ACTION_OUTDOOR, at.toEpochMilli())
+    }
+
+    fun cancelAll() {
+        cancel(ACTION_DAILY)
+        cancel(ACTION_BEDTIME)
+        cancel(ACTION_NOON)
+        cancel(ACTION_OUTDOOR)
+        cancelReminder()
+        store.recordDaily(0)
+        store.recordBedtime(0)
+    }
+
+    fun ensureDaily() = store.locked {
+        val settings = store.settings
+        if (!settings.enabled || !canSchedule()) return@locked
+        if (store.dailyAt == 0L || pending(ACTION_DAILY) == null) scheduleDaily(settings)
+        if (store.bedtimeAt == 0L || pending(ACTION_BEDTIME) == null) scheduleBedtime(settings)
+        if (pending(ACTION_NOON) == null) scheduleNoon()
+        if (store.outdoorPhase != null && pending(ACTION_OUTDOOR) == null) {
+            scheduleOutdoorCheck(Instant.now().plusSeconds(60))
+        }
+        store.session?.let { session ->
+            if (pending(ACTION_REMINDER) == null) {
+                val remaining = session.reminderAt - System.currentTimeMillis()
+                remindAfter(session, remaining.coerceAtLeast(1_000L))
+                resumeTracking(session)
+            }
+        }
+    }
+
+    fun remindAfter(session: WakeSession, delay: Long, ring: Boolean = false) {
+        val at = System.currentTimeMillis() + delay
+        val elapsed = SystemClock.elapsedRealtime() + delay
+        if (schedule(ACTION_REMINDER, at, session.id)) store.recordReminder(at, elapsed, ring)
+    }
+
+    fun resumeTracking(session: WakeSession) {
+        schedule(ACTION_RESUME, System.currentTimeMillis() + 1_000L, session.id)
+    }
+
+    fun cancelReminder() {
+        cancel(ACTION_REMINDER)
+        cancel(ACTION_RESUME)
+    }
+
+    private fun schedule(action: String, at: Long, session: Long = 0): Boolean {
+        if (!canSchedule()) return false
+        val intent = Intent(context, AlarmReceiver::class.java).setAction(action)
+            .putExtra(TRIGGER_AT, at).putExtra(SESSION_ID, session)
+        return try {
+            val trigger = PendingIntent.getBroadcast(
+                context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            if (action == ACTION_BEDTIME || action == ACTION_OUTDOOR || action == ACTION_NOON) {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, trigger)
+            } else {
+                alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, openApp(context)), trigger)
+            }
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    private fun pending(action: String): PendingIntent? = PendingIntent.getBroadcast(
+        context, 0, Intent(context, AlarmReceiver::class.java).setAction(action),
+        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    private fun cancel(action: String) {
+        pending(action)?.let {
+            alarms.cancel(it)
+            it.cancel()
+        }
+    }
+}
+
+class AlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_OUTDOOR || intent.action == ACTION_NOON) {
+            val result = goAsync()
+            val app = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    withTimeoutOrNull(9_000) {
+                        if (intent.action == ACTION_NOON) {
+                            AlarmSchedule(app).scheduleNoon()
+                            OutdoorCheck.noon(app)
+                        } else OutdoorCheck.run(app)
+                    }
+                } finally {
+                    result.finish()
+                }
+            }
+            return
+        }
+        // 再起動・時刻変更・アプリ更新では予約が消えるので、ジム中なら止め忘れの確認を予約し直す。
+        if (intent.action in SYSTEM_ACTIONS) GymCheck.restore(context, notifyIfDue = true)
+        val store = WakeStore(context)
+        store.locked { receive(context, intent, store) }
+    }
+
+    private fun receive(context: Context, intent: Intent, store: WakeStore) {
+        val settings = store.settings
+        val schedule = AlarmSchedule(context)
+        val session = store.session
+        if (!settings.enabled || !schedule.canSchedule()) return
+
+        when (intent.action) {
+            ACTION_BEDTIME -> {
+                val at = intent.getLongExtra(TRIGGER_AT, 0)
+                if (at == 0L || at != store.bedtimeAt) return
+                schedule.scheduleBedtime(settings)
+                showBedtime(context, store)
+            }
+            ACTION_DAILY -> {
+                val at = intent.getLongExtra(TRIGGER_AT, 0)
+                if (at == 0L || at != store.dailyAt) return
+                schedule.scheduleDaily(settings)
+                if (session != null) return
+                store.begin(settings, at, System.currentTimeMillis())
+                val started = store.session ?: return
+                schedule.remindAfter(started, started.interval * 60_000L)
+                WakeService.refresh(context, started.id, firstRing = true)
+            }
+            ACTION_REMINDER -> {
+                if (session == null || session.id != intent.getLongExtra(SESSION_ID, 0)) return
+                if (session.reminderAt != intent.getLongExtra(TRIGGER_AT, 0)) return
+                schedule.remindAfter(session, session.interval * 60_000L, ring = true)
+                WakeService.refresh(context, session.id)
+            }
+            ACTION_RESUME -> {
+                if (session != null && session.id == intent.getLongExtra(SESSION_ID, 0)) {
+                    WakeService.refresh(context, session.id)
+                }
+            }
+            Intent.ACTION_LOCKED_BOOT_COMPLETED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED,
+            AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
+                schedule.reschedule(settings)
+                if (store.outdoorPhase != null) schedule.scheduleOutdoorCheck(Instant.now().plusSeconds(60))
+                if (session != null) {
+                    val rebooted = intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED
+                    val remaining = if (rebooted) {
+                        session.reminderAt - System.currentTimeMillis()
+                    } else {
+                        session.reminderElapsed - SystemClock.elapsedRealtime()
+                    }
+                    schedule.remindAfter(session, remaining.coerceAtLeast(1_000L))
+                    if (rebooted) schedule.resumeTracking(session)
+                }
+            }
+        }
+    }
+}
+
+private fun showBedtime(context: Context, store: WakeStore) {
+    val repository = WakeRepository(context)
+    val days = repository.lastSevenDays().values.toList()
+    val paused = store.preferences.getBoolean("coach_paused", false)
+    val state = Coach.bedtimeState(days, repository.streak, repository.waitingProposal() != null, paused)
+    if (days.lastOrNull() == DayStatus.SUCCESS && paused) {
+        store.preferences.edit().putBoolean("coach_paused", false).apply()
+    }
+    if (state == BedtimeState.PAUSE) store.preferences.edit().putBoolean("coach_paused", true).apply()
+    val tomorrow = java.time.LocalDate.now().plusDays(1)
+    val text = Coach.bedtimeText(state, tomorrow, store.settings.wakeTime(tomorrow), repository.streak) ?: return
+    notifyCoach(context, BEDTIME_NOTIFICATION, text)
+}
+
+fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(
+    context, 0, Intent(context, MainActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_IMMUTABLE
+)
+
+fun canStartHealthService(context: Context) = Build.VERSION.SDK_INT < 29 ||
+    context.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
+
+fun canNotify(context: Context) = context.getSystemService(NotificationManager::class.java)
+    .areNotificationsEnabled()
