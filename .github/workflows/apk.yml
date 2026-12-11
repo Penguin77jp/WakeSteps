@@ -30,7 +30,14 @@ jobs:
           java-version: '25'
 
       - name: Install Android SDK
-        run: sdkmanager --install 'platforms;android-37.0' 'build-tools;36.0.0'
+        shell: bash
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.0/android.jar" ||
+                ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n 1)
+            test -x "$sdkmanager"
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-37.0' 'build-tools;36.0.0'
+          fi
 
       - name: Test and build
         env:
