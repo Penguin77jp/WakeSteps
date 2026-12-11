@@ -63,11 +63,7 @@ class SettingsActions(
     val onSave: (AlarmSettings) -> Unit,
     val onPickSound: () -> Unit,
     val onRevert: (String) -> Unit,
-    val onFixPermissions: () -> Unit,
-    val onOverlay: () -> Unit,
-    val onCamera: () -> Unit,
     val onTestUrl: (String) -> Unit,
-    val onUsageAccess: () -> Unit,
     val onCheckUpdate: () -> Unit,
     val onTheme: (ThemeMode) -> Unit
 )
@@ -78,8 +74,6 @@ fun SettingsScreen(
     ui: HomeUi,
     soundTitle: String,
     soundUri: String?,
-    missingPermissions: List<String>,
-    optionalPermissions: List<PermissionItem>,
     message: String,
     sheetUrl: String,
     syncStatus: String,
@@ -116,16 +110,6 @@ fun SettingsScreen(
                     modifier = Modifier.size(44.dp).clip(CircleShape).background(palette.card).border(1.dp, palette.cardBorder, CircleShape)
                 ) { Icon(BackIcon, contentDescription = "戻る", tint = palette.muted) }
                 Text("設定と履歴", color = palette.text, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            }
-
-            if (missingPermissions.isNotEmpty()) {
-                Panel(palette, Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("アラームに必要な許可", color = palette.highlight, fontWeight = FontWeight.Bold)
-                        missingPermissions.forEach { Text("・$it", color = palette.muted, fontSize = 13.sp) }
-                        Button(onClick = actions.onFixPermissions, colors = accentButton(palette)) { Text("許可する") }
-                    }
-                }
             }
 
             Panel(palette, Modifier.fillMaxWidth()) {
@@ -167,31 +151,13 @@ fun SettingsScreen(
             }
             Button(
                 onClick = { actions.onSave(draft) }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-                enabled = draft != ui.settings || missingPermissions.isNotEmpty(), colors = accentButton(palette),
+                enabled = draft != ui.settings, colors = accentButton(palette),
                 shape = RoundedCornerShape(16.dp)
             ) { Text("保存する", fontWeight = FontWeight.Bold) }
             if (message.isNotEmpty()) Text(message, color = palette.highlight, fontSize = 13.sp)
 
             Text("音楽", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             MusicCard(music.info, palette, music::open)
-
-            Text("任意の許可", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Panel(palette, Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    optionalPermissions.forEachIndexed { index, item ->
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(item.name, color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                Text(item.why, color = palette.muted, fontSize = 12.sp)
-                            }
-                            if (item.granted) Text("許可済み", color = palette.highlight, fontSize = 13.sp)
-                            else TextButton(onClick = if (index == 0) actions.onOverlay else actions.onCamera) {
-                                Text("許可する", color = palette.highlight)
-                            }
-                        }
-                    }
-                }
-            }
 
             Text("テーマ", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Panel(palette, Modifier.fillMaxWidth()) {
@@ -218,13 +184,7 @@ fun SettingsScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("画面のオン・オフから、前の夜にスマホを最後に使った時刻を推定します。",
                         color = palette.muted, fontSize = 13.sp)
-                    when {
-                        !PhoneUsage.supported -> Text("Android 9以降で利用できます。", color = palette.muted, fontSize = 13.sp)
-                        usageAllowed -> Text("使用状況へのアクセスを許可済み", color = palette.highlight, fontSize = 13.sp)
-                        else -> Button(onClick = actions.onUsageAccess, colors = accentButton(palette)) {
-                            Text("使用状況へのアクセスを許可する")
-                        }
-                    }
+                    if (!PhoneUsage.supported) Text("Android 9以降で利用できます。", color = palette.muted, fontSize = 13.sp)
                     val last = ui.latestPhoneUse?.atZone(ui.now.zone)?.format(DateTimeFormatter.ofPattern("M月d日 H:mm"))
                     if (last != null || usageAllowed) {
                         Text(last?.let { "最後に記録した時刻 $it" } ?: "保存された記録はまだありません。",

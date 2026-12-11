@@ -51,6 +51,15 @@ suspend fun HealthConnectClient.hasStepPermissions(requireBackground: Boolean = 
     false
 }
 
+/** アプリが求める Health Connect の許可がすべてそろっているか。 */
+suspend fun HealthConnectClient.hasAllPermissions(): Boolean = try {
+    permissionController.getGrantedPermissions().containsAll(requestedPermissions())
+} catch (error: Exception) {
+    if (error is CancellationException) throw error
+    Log.w("WakeSteps", "Could not check Health Connect permissions", error)
+    false
+}
+
 suspend fun HealthConnectClient.stepsSince(startedAt: Long): Long? {
     val start = Instant.ofEpochMilli(startedAt)
     val now = Instant.now()

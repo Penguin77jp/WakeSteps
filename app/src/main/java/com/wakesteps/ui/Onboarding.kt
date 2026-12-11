@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,17 +41,13 @@ import com.wakesteps.MANUAL_LATEST
 import com.wakesteps.withWeekendFollowing
 import java.time.LocalTime
 
-/** 初回起動の権限1件。[granted] で済みかどうかを表示する。 */
-data class PermissionItem(val name: String, val why: String, val granted: Boolean)
-
 /**
- * 初回起動。今の実際の起床時刻から始め、権限をまとめて許可してもらう。
+ * 初回起動。今の実際の起床時刻から始める。権限はこの前の [PermissionGate] で済ませてある。
  * 睡眠学では、理想の時刻を押し付けず、今の時刻から週15分ずつ動かすのが基本。
  */
 @Composable
 fun OnboardingScreen(
     initial: AlarmSettings,
-    permissions: List<PermissionItem>,
     message: String,
     onStart: (AlarmSettings) -> Unit
 ) {
@@ -78,7 +73,7 @@ fun OnboardingScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(4) { i ->
+                repeat(3) { i ->
                     Box(Modifier.weight(1f).height(6.dp).clip(CircleShape)
                         .background(if (i <= step) palette.accent else palette.track))
                 }
@@ -111,7 +106,7 @@ fun OnboardingScreen(
                         step = 2
                     }
                 }
-                2 -> {
+                else -> {
                     Question("休日は何時に起きますか？", "平日との差が大きいと、月曜の朝が時差ボケのようにつらくなります。差は60分までにしています。", palette)
                     BigTime(LocalTime.ofSecondOfDay(weekend.toLong()), palette) {
                         pick(weekend) { picked ->
@@ -122,36 +117,9 @@ fun OnboardingScreen(
                     }
                     if (note.isNotEmpty()) Text(note, color = palette.highlight, fontSize = 13.sp)
                     Spacer(Modifier.weight(1f))
-                    Primary("次へ", palette) { step = 3 }
-                    TextButton(onClick = { step = 1 }) { Text("戻る", color = palette.muted) }
-                }
-                else -> {
-                    Question("最後に、アラームに必要な許可を", "歩数で起床を判定し、ロック中でも確実に鳴らすために使います。", palette)
-                    Panel(palette, Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            permissions.forEach { item ->
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Box(
-                                        Modifier.size(28.dp).clip(CircleShape)
-                                            .background(if (item.granted) palette.accent else palette.track),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (item.granted) Icon(CheckIcon, contentDescription = "許可済み", tint = palette.onAccent, modifier = Modifier.size(18.dp))
-                                    }
-                                    Column {
-                                        Text(item.name, color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                        Text(item.why, color = palette.muted, fontSize = 12.sp)
-                                    }
-                                }
-                            }
-                        }
-                    }
                     if (message.isNotEmpty()) Text(message, color = palette.highlight, fontSize = 13.sp)
-                    Spacer(Modifier.weight(1f))
-                    Primary(if (permissions.all { it.granted }) "アラームをオンにして始める" else "まとめて許可して始める", palette) {
-                        onStart(settings())
-                    }
-                    TextButton(onClick = { step = 2 }) { Text("戻る", color = palette.muted) }
+                    Primary("アラームをオンにして始める", palette) { onStart(settings()) }
+                    TextButton(onClick = { step = 1 }) { Text("戻る", color = palette.muted) }
                 }
             }
         }

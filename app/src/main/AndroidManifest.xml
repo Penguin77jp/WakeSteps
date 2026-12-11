@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-    <!-- どちらも任意。無くてもアラームは動く（画面の自動表示は通知で代わりにする／顔を洗うは手動チェック）。 -->
+    <!-- 起動時の許可の画面でほかの許可と一緒に求める。あとで外されても、アラームは動く（画面の自動表示は通知、顔を洗うは手動で代わりにする）。 -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -28,6 +28,13 @@
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- 許可の設定画面が端末にあるかを確かめる（なければ、その許可は求めない）。 -->
+        <intent><action android:name="android.settings.REQUEST_SCHEDULE_EXACT_ALARM" /><data android:scheme="package" /></intent>
+        <intent><action android:name="android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT" /><data android:scheme="package" /></intent>
+        <intent><action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION" /></intent>
+        <intent><action android:name="android.settings.USAGE_ACCESS_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" /><data android:scheme="package" /></intent>
     </queries>
 
     <application
