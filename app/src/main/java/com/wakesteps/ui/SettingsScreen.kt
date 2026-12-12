@@ -208,7 +208,7 @@ fun SettingsScreen(
             Text("夜のスマホ", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Panel(palette, Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("画面のオン・オフから、前の夜にスマホを最後に使った時刻を推定します。",
+                    Text("画面を操作した時刻（ユーザー補助）から、前の夜にスマホを最後に使った時刻を出します。時計を見ただけ、動画を流したままの時間は数えません。ユーザー補助が止まっていた夜は、画面のオン・オフで推定します。",
                         color = palette.muted, fontSize = 13.sp)
                     if (!PhoneUsage.supported) Text("Android 9以降で利用できます。", color = palette.muted, fontSize = 13.sp)
                     val last = ui.latestPhoneUse?.atZone(ui.now.zone)?.format(DateTimeFormatter.ofPattern("M月d日 H:mm"))

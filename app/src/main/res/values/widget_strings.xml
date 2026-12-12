@@ -2,4 +2,5 @@
 <resources>
     <string name="widget_label">WakeSteps</string>
     <string name="widget_description">朝は外歩きの進み、昼は連続日数、夜は明日の起床時刻を表示します。</string>
+    <string name="touch_watch_description">画面をタップ・スクロール・入力した時刻だけを記録し、前の夜にスマホを最後に使った時刻を出します。画面の内容や入力した文字は読みません。</string>
 </resources>

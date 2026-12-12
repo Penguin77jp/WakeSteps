@@ -33,6 +33,7 @@
         <intent><action android:name="android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT" /><data android:scheme="package" /></intent>
         <intent><action android:name="android.settings.action.MANAGE_OVERLAY_PERMISSION" /></intent>
         <intent><action android:name="android.settings.USAGE_ACCESS_SETTINGS" /></intent>
+        <intent><action android:name="android.settings.ACCESSIBILITY_SETTINGS" /></intent>
         <intent><action android:name="android.settings.APP_NOTIFICATION_PROMOTION_SETTINGS" /></intent>
         <intent><action android:name="android.settings.MANAGE_UNKNOWN_APP_SOURCES" /><data android:scheme="package" /></intent>
     </queries>
@@ -122,6 +123,18 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="morning_walk_progress_and_gentle_wake_check" />
+        </service>
+
+        <!-- 夜に最後にスマホを操作した時刻を残すユーザー補助。操作があったという知らせだけを受け取る。 -->
+        <service
+            android:name=".TouchWatchService"
+            android:exported="true"
+            android:label="WakeSteps 夜のスマホ"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/touch_watch" />
         </service>
 
         <!-- ML Kit の利用統計の送信を止める。 -->

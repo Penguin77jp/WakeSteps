@@ -13,8 +13,11 @@ import java.time.ZoneId
 
 /**
  * 夜に最後にスマホを使った時刻。睡眠を記録する機器がなくても「何時まで起きていたか」の目安になる。
- * 前日18:00から朝のアラームまでのあいだで、画面が一番長く消えていた区間の始まりを使う。
- * 夜中に一度時計を見た程度なら、その前の長い区間が選ばれる。
+ * 前日18:00から朝のアラームまでのあいだで、一番長く使っていなかった区間の始まりを使う。
+ *
+ * ユーザー補助（[TouchWatchService]）がその夜ずっと動いていれば、操作した時刻（[TouchLog]）で判定する。
+ * 時計を見ただけ、通知で光っただけ、動画を流したまま寝た、といった「点いているが触っていない」時間を除ける。
+ * 動いていなかった夜は、使用状況の画面のオン・オフで推定する。
  */
 internal object PhoneUsage {
     private val EVENING: LocalTime = LocalTime.of(18, 0)
@@ -34,14 +37,35 @@ internal object PhoneUsage {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    /** [record] の日の前夜に最後に使った時刻。読めない、または2時間以上の消灯がなければ null。 */
-    fun lastNightUse(context: Context, record: DayRecord, zone: ZoneId = ZoneId.systemDefault()): Instant? {
-        if (!granted(context)) return null
+    /** 前夜の判定に使う区間（前日18:00〜アラーム）。まだ来ていない、または読めなければ null。 */
+    private fun window(record: DayRecord, zone: ZoneId): Pair<Instant, Instant>? {
         val start = record.date.minusDays(1).atTime(EVENING).atZone(zone).toInstant()
         val end = record.alarmStartedAt
             ?: record.scheduledWake?.let { record.date.atTime(it).atZone(zone).toInstant() }
             ?: return null
-        if (end <= start || end > Instant.now()) return null
+        return (start to end).takeIf { end > start && end <= Instant.now() }
+    }
+
+    /** 操作の記録でその夜を判定できるなら、その結果（使わなかった夜は null を包む）。判定できなければ null。 */
+    private fun touchUse(touches: TouchLog.Entries, record: DayRecord, zone: ZoneId): Result<Instant?>? {
+        val (start, end) = window(record, zone) ?: return null
+        if (!TouchLog.covered(touches.marks, start.toEpochMilli(), end.toEpochMilli())) return null
+        return Result.success(
+            TouchLog.lastTouchBeforeSleep(touches.touches, start.toEpochMilli(), end.toEpochMilli(), MIN_SLEEP.toMillis())
+                ?.let(Instant::ofEpochMilli)
+        )
+    }
+
+    /** [record] の日の前夜に最後に使った時刻。読めない、または2時間以上の消灯がなければ null。 */
+    fun lastNightUse(context: Context, record: DayRecord, zone: ZoneId = ZoneId.systemDefault()): Instant? {
+        touchUse(TouchLog.read(context), record, zone)?.let { return it.getOrNull() }
+        return screenUse(context, record, zone)
+    }
+
+    /** 画面のオン・オフから推定する（ユーザー補助が動いていなかった夜）。 */
+    private fun screenUse(context: Context, record: DayRecord, zone: ZoneId): Instant? {
+        if (!granted(context)) return null
+        val (start, end) = window(record, zone) ?: return null
         val events = mutableListOf<Pair<Long, Boolean>>()
         val usage = context.getSystemService(UsageStatsManager::class.java)
         val query = try {
@@ -80,17 +104,23 @@ internal object PhoneUsage {
         return best.takeIf { bestLength >= minGap }
     }
 
-    /** 直近7日の記録に、まだ入っていない夜の最終利用時刻を補う。 */
+    /**
+     * 直近7日の記録に夜の最終利用時刻を入れる。操作の記録で判定できる夜は毎回その値に置き換える
+     * （画面のオン・オフで先に入れた推定を正す）。それ以外は空欄の日だけ補う。
+     */
     fun backfill(context: Context) {
-        if (!granted(context)) return
+        val zone = ZoneId.systemDefault()
+        val touches = TouchLog.read(context)
         val store = WakeStore(context)
         val today = java.time.LocalDate.now()
         store.locked {
             val records = store.records.toMutableMap()
             var changed = false
             for ((date, record) in records) {
-                if (date < today.minusDays(6) || record.phoneLastUse != null || record.source != "app") continue
-                val last = lastNightUse(context, record) ?: continue
+                if (date < today.minusDays(6) || record.source != "app") continue
+                val last = touchUse(touches, record, zone)?.getOrNull()
+                    ?: if (record.phoneLastUse == null) screenUse(context, record, zone) else null
+                if (last == null || last == record.phoneLastUse) continue
                 records[date] = record.copy(phoneLastUse = last)
                 changed = true
             }
