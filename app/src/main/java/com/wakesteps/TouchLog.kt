@@ -20,6 +20,20 @@ internal object TouchLog {
 
     data class Entries(val touches: List<Long>, val marks: List<Pair<Long, Boolean>>)
 
+    /** 設定画面に出す記録の様子。[recording] はサービスが接続済みで止まっていないこと。 */
+    data class Status(val recording: Boolean, val since: Long?, val lastTouch: Long?, val todayCount: Int)
+
+    fun status(entries: Entries, dayStart: Long): Status {
+        val mark = entries.marks.lastOrNull()
+        val recording = mark?.second == true
+        return Status(
+            recording = recording,
+            since = mark?.first?.takeIf { recording },
+            lastTouch = entries.touches.lastOrNull(),
+            todayCount = entries.touches.count { it >= dayStart }
+        )
+    }
+
     private fun file(context: Context) = File(context.filesDir, FILE)
 
     private fun writable(context: Context) = context.getSystemService(UserManager::class.java).isUserUnlocked

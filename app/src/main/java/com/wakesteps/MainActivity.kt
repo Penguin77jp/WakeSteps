@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private var healthAllowed by mutableStateOf(false)
     private var healthChecked by mutableStateOf(false)
     private var usageAllowed by mutableStateOf(false)
+    private var touchStatus by mutableStateOf<TouchLog.Status?>(null)
     private var asking: Need? = null
     private var askedAt = 0L
     private val refusals = mutableMapOf<Need, Int>()
@@ -233,7 +234,7 @@ class MainActivity : ComponentActivity() {
                                     refreshGymRecords()
                                 }
                             ))
-                            Tab.SETTINGS -> SettingsScreen(state, soundTitle(), chosenSound, message, store.sheetUrl, syncStatus, usageAllowed, theme, music, SettingsActions(
+                            Tab.SETTINGS -> SettingsScreen(state, soundTitle(), chosenSound, message, store.sheetUrl, syncStatus, usageAllowed, touchStatus, theme, music, SettingsActions(
                                 onBack = { tab = Tab.HOME },
                                 onSave = ::applySettings,
                                 onPickSound = ::chooseSound,
@@ -393,6 +394,9 @@ class MainActivity : ComponentActivity() {
         ui = loadHome(repository)
         onboarded = store.preferences.getBoolean("onboarded", false)
         usageAllowed = PhoneUsage.granted(this)
+        touchStatus = if (TouchWatchService.enabled(this)) TouchLog.status(
+            TouchLog.read(this), java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        ) else null
         needs = Permissions.check(this, healthAllowed)
     }
 

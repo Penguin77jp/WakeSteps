@@ -49,6 +49,7 @@ import com.wakesteps.AlarmSettings
 import com.wakesteps.AppUpdates
 import com.wakesteps.BuildConfig
 import com.wakesteps.PhoneUsage
+import com.wakesteps.TouchLog
 import com.wakesteps.Proposal
 import com.wakesteps.ProposalStatus
 import com.wakesteps.SettingRule
@@ -72,7 +73,7 @@ class SettingsActions(
 
 /** ⑥ 設定と履歴。範囲の制約は常に見せず、範囲外を選んだときだけその行に一言出す。 */
 @Composable
-fun SettingsScreen(
+internal fun SettingsScreen(
     ui: HomeUi,
     soundTitle: String,
     soundUri: String?,
@@ -80,6 +81,7 @@ fun SettingsScreen(
     sheetUrl: String,
     syncStatus: String,
     usageAllowed: Boolean,
+    touch: TouchLog.Status?,
     theme: ThemeMode,
     music: MusicSyncModel,
     actions: SettingsActions
@@ -212,6 +214,7 @@ fun SettingsScreen(
                         color = palette.muted, fontSize = 13.sp)
                     if (!PhoneUsage.supported) Text("Android 9以降で利用できます。", color = palette.muted, fontSize = 13.sp)
                     val last = ui.latestPhoneUse?.atZone(ui.now.zone)?.format(DateTimeFormatter.ofPattern("M月d日 H:mm"))
+                    Text(touchText(touch, ui.now.zone), color = palette.muted, fontSize = 13.sp)
                     if (last != null || usageAllowed) {
                         Text(last?.let { "最後に記録した時刻 $it" } ?: "保存された記録はまだありません。",
                             color = palette.muted, fontSize = 13.sp)
@@ -245,6 +248,18 @@ fun SettingsScreen(
             if (ui.history.isEmpty()) Text("まだ変更はありません。", color = palette.muted, fontSize = 13.sp)
             ui.history.take(30).forEach { HistoryCard(it, palette, actions.onRevert) }
         }
+    }
+}
+
+/** 操作の記録が動いているかを、最後に記録した時刻と今日の件数で示す。 */
+private fun touchText(touch: TouchLog.Status?, zone: ZoneId): String {
+    val time = DateTimeFormatter.ofPattern("M月d日 H:mm")
+    fun at(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(zone).format(time)
+    return when {
+        touch == null -> "ユーザー補助がオフのため、操作は記録していません。"
+        !touch.recording -> "ユーザー補助はオンですが、記録が始まっていません。オフにしてからもう一度オンにしてください。"
+        else -> "操作の記録：動作中（${touch.since?.let(::at) ?: "?"} から）\n" +
+            "最後の操作 ${touch.lastTouch?.let(::at) ?: "まだありません"}・今日 ${touch.todayCount} 分"
     }
 }
 

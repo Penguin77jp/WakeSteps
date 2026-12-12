@@ -42,4 +42,13 @@ class TouchLogTest {
         assertEquals(listOf(200L, 300L), entries.touches)
         assertEquals(listOf(100L to true, 400L to false), entries.marks)
     }
+
+    @Test fun statusShowsWhetherRecordingAndTodaysMinutes() {
+        val running = TouchLog.status(TouchLog.Entries(listOf(5 * h, 25 * h, 26 * h), listOf(1L to true)), 24 * h)
+        assertEquals(TouchLog.Status(true, 1L, 26 * h, 2), running)
+        val stopped = TouchLog.status(TouchLog.Entries(listOf(5 * h), listOf(1L to true, 6 * h to false)), 24 * h)
+        assertFalse(stopped.recording)
+        assertNull(stopped.since)
+        assertFalse(TouchLog.status(TouchLog.Entries(emptyList(), emptyList()), 0).recording)
+    }
 }
