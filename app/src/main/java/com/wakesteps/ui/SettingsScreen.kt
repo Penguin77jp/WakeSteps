@@ -52,6 +52,8 @@ import com.wakesteps.PhoneUsage
 import com.wakesteps.Proposal
 import com.wakesteps.ProposalStatus
 import com.wakesteps.SettingRule
+import com.wakesteps.MANUAL_EARLIEST
+import com.wakesteps.MANUAL_LATEST
 import com.wakesteps.withWeekendFollowing
 import java.time.LocalTime
 import java.time.ZoneId
@@ -68,7 +70,7 @@ class SettingsActions(
     val onTheme: (ThemeMode) -> Unit
 )
 
-/** ⑥ 設定と履歴。AI が動かせる範囲も一緒に見せる。 */
+/** ⑥ 設定と履歴。範囲の制約は常に見せず、範囲外を選んだときだけその行に一言出す。 */
 @Composable
 fun SettingsScreen(
     ui: HomeUi,
@@ -85,6 +87,12 @@ fun SettingsScreen(
     val palette = LocalPalette.current
     var draft by remember(ui.settings, soundUri) { mutableStateOf(ui.settings.copy(soundUri = soundUri)) }
     val context = LocalContext.current
+    /** 範囲外を選んだ行の名前と、その理由。次に何か変えたら消える。 */
+    var notice by remember(ui.settings) { mutableStateOf<Pair<String, String>?>(null) }
+    fun note(name: String) = notice?.takeIf { it.first == name }?.second
+    fun step(name: String, next: Int, range: IntRange, limit: String, apply: (Int) -> AlarmSettings) {
+        if (next in range) { draft = apply(next); notice = null } else notice = name to limit
+    }
     fun pickTime(current: LocalTime, apply: (LocalTime) -> Unit) {
         TimePickerDialog(context, { _, h, m -> apply(LocalTime.of(h, m)) }, current.hour, current.minute, true).show()
     }
@@ -122,29 +130,47 @@ fun SettingsScreen(
                         )
                     }
                     Divider(palette)
-                    SettingRow("平日の起床", clock(draft.time), "±15分 / 週", palette) {
-                        pickTime(draft.time) { draft = draft.copy(time = it).withWeekendFollowing() }
+                    SettingRow("平日の起床", clock(draft.time), note("平日の起床"), palette) {
+                        pickTime(draft.time) { time ->
+                            if (time !in MANUAL_EARLIEST..MANUAL_LATEST) {
+                                notice = "平日の起床" to "4:00〜11:00の間で選べます"
+                                return@pickTime
+                            }
+                            val wanted = draft.copy(time = time)
+                            draft = wanted.withWeekendFollowing()
+                            notice = if (draft.weekendTime != wanted.weekendTime)
+                                "休日の起床" to "平日の前後60分に収まるよう ${clock(draft.weekendTime)} に合わせました" else null
+                        }
                     }
                     Divider(palette)
-                    SettingRow("休日の起床", clock(draft.weekendTime), "平日±60分以内", palette) {
-                        pickTime(draft.weekendTime) { draft = draft.copy(weekendTime = it).withWeekendFollowing() }
+                    SettingRow("休日の起床", clock(draft.weekendTime), note("休日の起床"), palette) {
+                        pickTime(draft.weekendTime) { time ->
+                            draft = draft.copy(weekendTime = time).withWeekendFollowing()
+                            notice = if (draft.weekendTime != time)
+                                "休日の起床" to "平日の前後60分までなので ${clock(draft.weekendTime)} にしました" else null
+                        }
                     }
                     Divider(palette)
+                    val sleepLimit = "7.5〜9時間の間で選べます"
                     Stepper("布団にいる時間", "%d時間%s".format(draft.sleepWindow / 60, if (draft.sleepWindow % 60 == 0) "" else "${draft.sleepWindow % 60}分"),
-                        "7.5〜9時間", palette, { draft = draft.copy(sleepWindow = (draft.sleepWindow - 15).coerceAtLeast(450)) },
-                        { draft = draft.copy(sleepWindow = (draft.sleepWindow + 15).coerceAtMost(540)) })
+                        note("布団にいる時間"), palette,
+                        { step("布団にいる時間", draft.sleepWindow - 15, 450..540, sleepLimit) { draft.copy(sleepWindow = it) } },
+                        { step("布団にいる時間", draft.sleepWindow + 15, 450..540, sleepLimit) { draft.copy(sleepWindow = it) } })
                     Divider(palette)
-                    Stepper("起床の歩数", "${draft.goal}歩", "20〜100歩", palette,
-                        { draft = draft.copy(goal = (draft.goal - 10).coerceAtLeast(20)) },
-                        { draft = draft.copy(goal = (draft.goal + 10).coerceAtMost(100)) })
+                    val stepsLimit = "20〜100歩の間で選べます"
+                    Stepper("起床の歩数", "${draft.goal}歩", note("起床の歩数"), palette,
+                        { step("起床の歩数", draft.goal - 10, 20..100, stepsLimit) { draft.copy(goal = it) } },
+                        { step("起床の歩数", draft.goal + 10, 20..100, stepsLimit) { draft.copy(goal = it) } })
                     Divider(palette)
-                    Stepper("外歩き", "${draft.outdoorMin}分", "5〜30分", palette,
-                        { draft = draft.copy(outdoorMin = (draft.outdoorMin - 1).coerceAtLeast(5)) },
-                        { draft = draft.copy(outdoorMin = (draft.outdoorMin + 1).coerceAtMost(30)) })
+                    val outdoorLimit = "5〜30分の間で選べます"
+                    Stepper("外歩き", "${draft.outdoorMin}分", note("外歩き"), palette,
+                        { step("外歩き", draft.outdoorMin - 1, 5..30, outdoorLimit) { draft.copy(outdoorMin = it) } },
+                        { step("外歩き", draft.outdoorMin + 1, 5..30, outdoorLimit) { draft.copy(outdoorMin = it) } })
                     Divider(palette)
-                    Stepper("再通知", "${draft.interval}分", "2〜10分", palette,
-                        { draft = draft.copy(interval = (draft.interval - 1).coerceAtLeast(2)) },
-                        { draft = draft.copy(interval = (draft.interval + 1).coerceAtMost(10)) })
+                    val intervalLimit = "2〜10分の間で選べます"
+                    Stepper("再通知", "${draft.interval}分", note("再通知"), palette,
+                        { step("再通知", draft.interval - 1, 2..10, intervalLimit) { draft.copy(interval = it) } },
+                        { step("再通知", draft.interval + 1, 2..10, intervalLimit) { draft.copy(interval = it) } })
                     Divider(palette)
                     SettingRow("アラーム音", soundTitle, null, palette, actions.onPickSound)
                 }
@@ -226,25 +252,25 @@ fun SettingsScreen(
 private fun Divider(palette: Palette) = HorizontalDivider(color = palette.cardBorder)
 
 @Composable
-private fun SettingRow(name: String, value: String, rule: String?, palette: Palette, onClick: () -> Unit) {
+private fun SettingRow(name: String, value: String, note: String?, palette: Palette, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
             Text(name, color = palette.text, fontSize = 15.sp)
-            if (rule != null) Text("AIの調整 $rule", color = palette.muted, fontSize = 11.sp)
+            if (note != null) Text(note, color = palette.highlight, fontSize = 12.sp)
         }
         Text(value, color = palette.highlight, fontSize = 18.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
-private fun Stepper(name: String, value: String, rule: String, palette: Palette, minus: () -> Unit, plus: () -> Unit) {
+private fun Stepper(name: String, value: String, note: String?, palette: Palette, minus: () -> Unit, plus: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(name, color = palette.text, fontSize = 15.sp)
-            Text("AIの調整 $rule", color = palette.muted, fontSize = 11.sp)
+            if (note != null) Text(note, color = palette.highlight, fontSize = 12.sp)
         }
         TextButton(onClick = minus) { Text("−", color = palette.text, fontSize = 20.sp) }
         Text(value, color = palette.highlight, fontSize = 17.sp, fontWeight = FontWeight.Bold)
