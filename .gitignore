@@ -12,3 +12,6 @@ docs/muse-prompt.md
 # 再配布できない音源。music/ はフォルダーごと無視する（中身の種類を問わない）。res/raw の wav は対象外。
 /music/
 __pycache__/
+
+# clasp の接続先（スクリプト ID）。公開リポジトリには置かない。
+backend/.clasp.json
