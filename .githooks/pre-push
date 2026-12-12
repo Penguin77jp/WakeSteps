@@ -1,0 +1,31 @@
+#!/bin/sh
+# main に push するとき、Apps Script（backend/Code.gs か appsscript.json）が変わっていれば先にデプロイする。
+# 有効にするには一度だけ: git config core.hooksPath .githooks
+# デプロイに失敗したら push を止める。どうしても先に push したいときは git push --no-verify。
+zero=0000000000000000000000000000000000000000
+deploy=
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = "refs/heads/main" ] || continue
+  [ "$local_sha" = "$zero" ] && continue
+  if [ "$remote_sha" = "$zero" ] || ! git cat-file -e "$remote_sha" 2>/dev/null; then
+    # 比べる相手が手元にない（新しいブランチなど）。念のためデプロイする。
+    deploy=$local_sha
+  elif git diff --name-only "$remote_sha" "$local_sha" -- backend/Code.gs backend/appsscript.json | grep -q .; then
+    deploy=$local_sha
+  fi
+done
+[ -n "$deploy" ] || exit 0
+
+# デプロイは作業ツリーのファイルを上げるので、push するコミットと同じ中身のときだけ進める。
+if [ "$(git rev-parse HEAD)" != "$deploy" ] || ! git diff --quiet HEAD -- backend/Code.gs backend/appsscript.json; then
+  echo "pre-push: push するコミットと手元の backend/ の中身が違うため、Apps Script をデプロイできません。" >&2
+  echo "pre-push: そのコミットを checkout し、backend/ の未コミットの変更を片付けてから push してください。" >&2
+  exit 1
+fi
+
+echo "pre-push: backend/Code.gs が変わったので Apps Script をデプロイします。"
+root=$(git rev-parse --show-toplevel)
+if ! MSYS_NO_PATHCONV=1 cmd.exe /c "$(cygpath -w "$root/tools/deploy_backend.bat")" nopause; then
+  echo "pre-push: Apps Script のデプロイに失敗したので push を止めました。" >&2
+  exit 1
+fi

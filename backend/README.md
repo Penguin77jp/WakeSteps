@@ -35,7 +35,12 @@
 
 ## Code.gs を直したとき
 
-**デプロイ → デプロイを管理 → 編集（鉛筆）→ バージョン：新バージョン → デプロイ** の順に進める。この手順なら URL は変わりません（「新しいデプロイ」を選ぶと URL が変わります）。
+`tools\deploy_backend.bat` を実行すると、Code.gs を上げて既存のデプロイを新しいバージョンに差し替えます（URL は変わりません）。
+
+- 初回だけ：`npm install -g @google/clasp` → `clasp login`（Apps Script のプロジェクトとデプロイの権限を許可）→ https://script.google.com/home/usersettings で Apps Script API をオン → `backend\.clasp.json` に `{"scriptId": "<スクリプト ID>", "rootDir": ""}` を書く。スクリプト ID は Apps Script エディタの「プロジェクトの設定」にあります。このファイルは公開リポジトリに入れません。
+- `git config core.hooksPath .githooks` をしておくと、main への push に Code.gs か appsscript.json の変更が含まれるとき、push の前に自動でデプロイします。失敗すると push を止めます（`git push --no-verify` で飛ばせます）。
+
+手でやる場合は **デプロイ → デプロイを管理 → 編集（鉛筆）→ バージョン：新バージョン → デプロイ** の順に進める。この手順なら URL は変わりません（「新しいデプロイ」を選ぶと URL が変わります）。
 
 運動データの列は、更新版のアプリと Apps Script を使うと既存の `log` タブの末尾に追加されます。週間累計は月曜からその日までの歩行分がそろっている日に入ります。
 

@@ -1,3 +1,5 @@
 gradlew text eol=lf
 *.yml text eol=lf
 *.bat text eol=crlf
+
+.githooks/* text eol=lf
