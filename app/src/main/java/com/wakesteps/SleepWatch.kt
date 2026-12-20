@@ -4,7 +4,8 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * 二度寝の監視。起きている間は何もせず、画面が消えたまま歩数が止まったときだけ2段階で確認する。
+ * 二度寝の監視。起きている間は何もせず、歩数が止まったときだけ2段階で確認する。
+ * 直近の起床から30分は厳しく（画面の状態を見ず、窓4分・1分おき）、そのあとは画面が消えたままのときだけ見る。
  * 判断は端末に依存しない関数にしてあり、単体テストできる。
  */
 internal object SleepWatch {
@@ -13,32 +14,63 @@ internal object SleepWatch {
     const val COOLDOWN_MIN = 10L
     const val CONFIRM_MIN = 3L
 
-    /** 監視の起点。起床（外歩きの開始）か、直近の起床セッションが終わった時刻の遅いほう。 */
-    fun origin(since: Instant, lastWake: Instant?): Instant =
-        if (lastWake != null && lastWake > since) lastWake else since
+    /** 直近の起床から30分は厳しく見る：窓4分・1分おきの確認・確認の待ちは2分。 */
+    const val STRICT_MIN = 30L
+    const val STRICT_WINDOW_MIN = 4L
+    const val STRICT_CHECK_MIN = 1L
+    const val STRICT_CONFIRM_MIN = 2L
+    const val STRICT_WALK_STEPS = 20L
+
+    fun strict(lastWake: Instant, now: Instant): Boolean = now < lastWake.plus(Duration.ofMinutes(STRICT_MIN))
+
+    /**
+     * 厳しく見る期間かどうか。数え始めは最初の起床ではなく、直近の起床（[OutdoorPhase.lastWake]）。
+     * 二度寝で鳴らし直して起きたあとは、そこからまた30分見る。成功日と外歩きの60分は、これとは別に最初の起床から数える。
+     * 外歩きの判定がまだなければ（起床の直後）、厳しく見る側に倒す。
+     */
+    fun strictNow(phase: OutdoorPhase?, now: Instant): Boolean = phase == null || strict(phase.lastWake, now)
+
+    fun windowMin(strict: Boolean, stageWindow: Long): Long = if (strict) STRICT_WINDOW_MIN else stageWindow
+    fun checkMin(strict: Boolean): Long = if (strict) STRICT_CHECK_MIN else CHECK_MIN
+    fun confirmMin(strict: Boolean): Long = if (strict) STRICT_CONFIRM_MIN else CONFIRM_MIN
+
+    /** 確認中に歩いたとみなす歩数。厳しい間は20歩。 */
+    fun walkSteps(strict: Boolean): Long = if (strict) STRICT_WALK_STEPS else STILL_STEPS
+
+    /** 監視の起点。起床、直近の起床セッションの終わり、室内の手順などの活動のうち、いちばん遅い時刻。 */
+    fun origin(since: Instant, lastWake: Instant?, activityAt: Instant? = null): Instant =
+        listOfNotNull(since, lastWake, activityAt).max()
 
     /**
      * 直近 [windowMin] 分の歩数が5歩未満（歩数が読めないときは false）。起点から [windowMin] 分たつまで、
-     * 「起きてる」の応答から10分は判定しない。
+     * 「起きてる」の応答から10分は判定しない（厳しい間は応答では止めないので、応答の猶予も見ない）。
      */
-    fun quiet(origin: Instant, now: Instant, windowMin: Long, steps: Long?, awakeUntil: Instant?): Boolean {
+    fun quiet(origin: Instant, now: Instant, windowMin: Long, steps: Long?, awakeUntil: Instant?, strict: Boolean = false): Boolean {
         if (steps == null) return false
         if (now < origin.plus(Duration.ofMinutes(windowMin))) return false
-        if (awakeUntil != null && now < awakeUntil) return false
+        if (!strict && awakeUntil != null && now < awakeUntil) return false
         return steps < STILL_STEPS
     }
 
-    /** 静止（第1段階の優しい確認を始める）：動いておらず、画面も消えている。 */
-    fun still(origin: Instant, now: Instant, windowMin: Long, steps: Long?, interactive: Boolean, awakeUntil: Instant?): Boolean =
-        !interactive && quiet(origin, now, windowMin, steps, awakeUntil)
+    /** 静止（第1段階の優しい確認を始める）：動いていない。厳しい間は画面が点いていても始める。 */
+    fun still(
+        origin: Instant, now: Instant, windowMin: Long, steps: Long?, interactive: Boolean, awakeUntil: Instant?,
+        strict: Boolean = false
+    ): Boolean = (strict || !interactive) && quiet(origin, now, windowMin, steps, awakeUntil, strict)
 
-    /** 布団でスマホ：動いていないが画面は点いている。音は鳴らさず、朝のTODOをもう一度出すだけ。 */
-    fun phoneInBed(origin: Instant, now: Instant, windowMin: Long, steps: Long?, interactive: Boolean, awakeUntil: Instant?): Boolean =
-        interactive && quiet(origin, now, windowMin, steps, awakeUntil)
+    /** 布団でスマホ：動いていないが画面は点いている。音は鳴らさず、朝のTODOをもう一度出すだけ。厳しい間は静止として扱う。 */
+    fun phoneInBed(
+        origin: Instant, now: Instant, windowMin: Long, steps: Long?, interactive: Boolean, awakeUntil: Instant?,
+        strict: Boolean = false
+    ): Boolean = !strict && interactive && quiet(origin, now, windowMin, steps, awakeUntil)
 
-    /** 第2段階で二度寝と確定するか。確認が保留中で、正午前、画面が消えたまま、確認開始以降の歩数が増えていない。歩数が読めなければ増加なし扱い。 */
-    fun confirmSleep(pending: Boolean, now: Instant, noon: Instant, interactive: Boolean, stepsSinceConfirm: Long?): Boolean =
-        pending && now < noon && !interactive && (stepsSinceConfirm ?: 0L) < STILL_STEPS
+    /** 第2段階で二度寝と確定するか。確認が保留中で、正午前、歩数が増えていない（厳しい間は画面が点いていても）。歩数が読めなければ増加なし扱い。 */
+    fun confirmSleep(
+        pending: Boolean, now: Instant, noon: Instant, interactive: Boolean, stepsSinceConfirm: Long?, strict: Boolean = false
+    ): Boolean = pending && now < noon && (strict || !interactive) && (stepsSinceConfirm ?: 0L) < walkSteps(strict)
+
+    /** 画面オンやロック解除・「起きてる」で確認を解くか。厳しい間は解かない（歩くかコードを読むまで）。 */
+    fun answerDismisses(strict: Boolean): Boolean = !strict
 }
 
 /** 音量を [from] から [to] まで [durationMs] かけて直線で上げる。 */

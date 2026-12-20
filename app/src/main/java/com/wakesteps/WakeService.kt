@@ -33,6 +33,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 private const val ACTION_REFRESH = "com.wakesteps.REFRESH"
 private const val ACTION_SILENCE = "com.wakesteps.SILENCE"
+private const val ACTION_SCANNED = "com.wakesteps.SCANNED"
+private const val ACTION_REST = "com.wakesteps.REST"
+private const val SCANNED_AT = "scanned_at"
 private const val SESSION_ID = "session_id"
 private const val FIRST_RING = "first_ring"
 private const val TRACKING_CHANNEL = "wake_alarm"
@@ -53,6 +56,12 @@ class WakeService : Service() {
     private var fade: Job? = null
     /** 今の音を鳴らし始めたときの鳴動回数。回数が増えたら新しい上限で10%から上げ直す。 */
     private var fadeRings = 0
+    /** いまのフェードで決まっている音量（下げる前）。 */
+    private var baseVolume = FADE_START
+    private var duckLoop: Job? = null
+    private var ducked = false
+    /** 前回の確認から歩数が増えた（歩いている）。 */
+    @Volatile private var walking = false
     private var client: HealthConnectClient? = null
 
     override fun onCreate() {
@@ -75,15 +84,27 @@ class WakeService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_SILENCE && intent.getLongExtra(SESSION_ID, 0) == session.id) {
+        val ours = intent?.getLongExtra(SESSION_ID, 0) == session.id
+        if (intent?.action == ACTION_SILENCE && ours) {
             store.silence()
             session = session.copy(ringing = false)
         }
-
         val health = canStartHealthService(this)
         promote(trackingNotification(session), health, session.ringing)
-        if (session.steps >= session.goal) {
-            finishWake(session.id)
+        if (intent?.action == ACTION_SCANNED && ours) {
+            val at = intent.getLongExtra(SCANNED_AT, System.currentTimeMillis())
+            finishWake(session.id, WakeMethod.QR, java.time.Instant.ofEpochMilli(at))
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_REST && ours) {
+            if (RestRules.remaining(store.restDates, java.time.LocalDate.now()) > 0) {
+                restToday(session.id)
+                return START_NOT_STICKY
+            }
+        }
+
+        if (session.fallback && session.steps >= session.goal) {
+            finishWake(session.id, WakeMethod.FALLBACK)
             return START_NOT_STICKY
         }
         if (!session.ringing) {
@@ -98,17 +119,23 @@ class WakeService : Service() {
         val firstRing = intent?.getBooleanExtra(FIRST_RING, false) == true
         if (firstRing && session.ringing) ring()
         val id = session.id
+        val startSteps = session.steps.toLong()
         tracking = scope.launch {
+            var lastCount = startSteps
             while (isActive) {
                 val active = store.session?.takeIf { it.id == id } ?: break
+                // 通常はコードを読むまで終わらない。歩数は音量を下げる合図にだけ使う。切り替えたあとは、切り替えた時刻からの200歩で終わる。
+                val since = if (active.fallback) active.fallbackAt else active.startedAt
                 val count = withTimeoutOrNull(2_500) {
                     val connection = client ?: healthClient(this@WakeService)?.also { client = it }
-                    connection?.stepsSince(active.startedAt)
+                    connection?.stepsSince(since)
                 }
-                val steps = count?.coerceIn(active.steps.toLong(), active.goal.toLong())?.toInt()
-                    ?: active.steps
-                if (steps >= active.goal) {
-                    finishWake(id)
+                walking = count != null && count > lastCount
+                if (count != null) lastCount = maxOf(lastCount, count)
+                val steps = (count?.coerceAtLeast(active.steps.toLong()) ?: active.steps.toLong())
+                    .coerceAtMost(if (active.fallback) active.goal.toLong() else 100_000L).toInt()
+                if (active.fallback && steps >= active.goal) {
+                    finishWake(id, WakeMethod.FALLBACK)
                     break
                 }
                 if (steps != active.steps) store.count(steps)
@@ -131,20 +158,38 @@ class WakeService : Service() {
         }
     }
 
-    private fun finishWake(id: Long) {
-        val reachedAt = java.time.Instant.now()
-        if (!store.end(id, reachedAt)) return
+    private fun finishWake(id: Long, method: String, reachedAt: java.time.Instant = java.time.Instant.now()) {
+        if (!store.end(id, reachedAt, method)) return
         WakeSync.request(this)
         val schedule = AlarmSchedule(this)
         schedule.cancelReminder()
-        schedule.scheduleOutdoorCheck(reachedAt.plus(java.time.Duration.ofMinutes(5)))
+        // 起床が済んだ直後なので、直近の起床から30分は厳しく見る。
+        val strict = SleepWatch.strictNow(store.outdoorPhase, reachedAt)
+        schedule.scheduleOutdoorCheck(
+            reachedAt.plus(java.time.Duration.ofMinutes(SleepWatch.checkMin(strict))), strict
+        )
         MorningService.sync(this)
         WidgetUpdater.update(this)
         stopSound()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        // 30歩では祝わない。音を止めて、静かな常駐通知（MorningService）と朝のTODOに引き継ぐ。
+        // 終わったことは祝わない。音を止めて、静かな常駐通知（MorningService）と朝のTODOに引き継ぐ。
         notifications.cancel(COMPLETE_ID)
         if (getSystemService(PowerManager::class.java).isInteractive) MorningLauncher.tryShow(this)
+        stopSelf()
+    }
+
+    /** 今日は休む：外歩きも二度寝の見守りも始めず、今日の再通知と確認をすべて片づける。 */
+    private fun restToday(id: Long) {
+        if (!store.endRest(id)) return
+        val schedule = AlarmSchedule(this)
+        schedule.cancelReminder()
+        schedule.cancelOutdoorCheck()
+        MorningFlow.end(this)
+        WakeSync.request(this)
+        WidgetUpdater.update(this)
+        stopSound()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        notifications.cancel(COMPLETE_ID)
         stopSelf()
     }
 
@@ -152,6 +197,8 @@ class WakeService : Service() {
         // 回を重ねるごとに少しずつ強くする。最初から最大音量だとアプリが嫌われる。
         val rings = store.session?.let { store.records[it.date]?.ringCount } ?: 1
         val limit = limitFor(rings)
+        // 鳴らし直したら、画面のスキャナーは閉じた状態に戻る。音量も下げない。
+        if (rings != fadeRings) store.scannerAt = 0
         if (player != null || ringtone != null) {
             // 鳴りっぱなしで再通知が来たら、新しい上限で10%から上げ直す。
             if (rings != fadeRings) {
@@ -161,13 +208,38 @@ class WakeService : Service() {
             return
         }
         notifications.cancel(COMPLETE_ID)
+        // 前日に尋ねたままの自己申告の通知は、次の朝のアラームが始まったら消す。
+        notifications.cancel(SLEPT_NOTIFICATION)
         if (rings >= 2) vibrate()
         // 同期した「通常」の曲があればそれを。無い・鳴らせないときは設定の音、さらに標準の音。
         player = Music.play(this, MUSIC_NORMAL, store, alarmAudio(), FADE_START, ::onTrackError)
         if (player != null) startFade(rings, limit) else startDefaultSound(rings, limit)
     }
 
-    private fun limitFor(rings: Int) = (0.4f + 0.2f * (rings - 1)).coerceAtMost(1f)
+    private fun limitFor(rings: Int) = AlarmVolume.limitFor(rings)
+
+    /** 本人がスキャナーを開いてから60秒と、歩いている間は音を20%に下げる。 */
+    private fun isDucking() = walking || AlarmVolume.scannerDucked(store.scannerAt, System.currentTimeMillis())
+
+    private fun applyVolume() {
+        val volume = AlarmVolume.apply(baseVolume, ducked)
+        player?.setVolume(volume, volume)
+        if (Build.VERSION.SDK_INT >= 28) ringtone?.volume = volume
+    }
+
+    private fun startDuckWatch() {
+        if (duckLoop?.isActive == true) return
+        duckLoop = scope.launch {
+            while (isActive) {
+                val now = isDucking()
+                if (now != ducked) {
+                    ducked = now
+                    applyVolume()
+                }
+                delay(1_000)
+            }
+        }
+    }
 
     /** 曲の再生が途中で失敗したとき。無音にならないよう、設定の音か標準の音に切り替える。 */
     private fun onTrackError() {
@@ -209,13 +281,13 @@ class WakeService : Service() {
     private fun startFade(rings: Int, limit: Float) {
         fade?.cancel()
         fadeRings = rings
+        startDuckWatch()
         fade = scope.launch {
             val started = SystemClock.elapsedRealtime()
             while (isActive) {
                 val elapsed = SystemClock.elapsedRealtime() - started
-                val volume = fadeVolume(elapsed, FADE_MS, FADE_START, limit)
-                player?.setVolume(volume, volume)
-                if (Build.VERSION.SDK_INT >= 28) ringtone?.volume = volume
+                baseVolume = fadeVolume(elapsed, FADE_MS, FADE_START, limit)
+                applyVolume()
                 if (elapsed >= FADE_MS) break
                 delay(200)
             }
@@ -236,6 +308,11 @@ class WakeService : Service() {
     private fun stopSound() {
         fade?.cancel()
         fade = null
+        duckLoop?.cancel()
+        duckLoop = null
+        ducked = false
+        store.scannerAt = 0
+        baseVolume = FADE_START
         fadeRings = 0
         ringtone?.stop()
         ringtone = null
@@ -249,20 +326,23 @@ class WakeService : Service() {
         val remaining = session.goal - session.steps
         val late = System.currentTimeMillis() > session.date.atTime(session.scheduledWake)
             .atZone(java.time.ZoneId.systemDefault()).plusMinutes(30).toInstant().toEpochMilli()
+        val lateHint = Coach.lateText(if (session.fallback) remaining else null)
         val title = when {
-            late -> Coach.lateText(remaining).first
+            late -> lateHint.first
             session.ringing -> "起床アラーム"
-            else -> "起床まであと ${remaining} 歩"
+            session.fallback -> "起床まであと ${remaining} 歩"
+            else -> Coach.ALARM_SCAN_TITLE
         }
         val builder = Notification.Builder(this, TRACKING_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(
                 if (!canRead) "Health Connect の歩数とバックグラウンド読み取りの許可を確認してください。"
-                else if (late) Coach.lateText(remaining).second
-                else "残り ${remaining} 歩（${session.steps} / ${session.goal} 歩）"
+                else if (late) lateHint.second
+                else if (session.fallback) "残り ${remaining} 歩（${session.steps} / ${session.goal} 歩）"
+                else Coach.ALARM_SCAN_HINT
             )
-            .setProgress(session.goal, session.steps, false)
+            .apply { if (session.fallback) setProgress(session.goal, session.steps, false) }
             .setContentIntent(alarmScreen())
             .setOnlyAlertOnce(true)
             .setOngoing(true)
@@ -272,7 +352,7 @@ class WakeService : Service() {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
         if (session.ringing) builder.setFullScreenIntent(alarmScreen(), true)
-        if (Build.VERSION.SDK_INT >= 36) {
+        if (Build.VERSION.SDK_INT >= 36 && session.fallback) {
             // Android 16: ロック画面とステータスバーに残り歩数を出し続ける（Live Updates）。
             builder.setStyle(
                 Notification.ProgressStyle()
@@ -323,6 +403,16 @@ class WakeService : Service() {
 
         fun silence(context: Context, id: Long) {
             context.startForegroundService(command(context, ACTION_SILENCE, id))
+        }
+
+        /** 玄関のコードを読んだ。読んだ時刻が起床の時刻になる。 */
+        fun scanned(context: Context, id: Long, at: Long) {
+            context.startForegroundService(command(context, ACTION_SCANNED, id).putExtra(SCANNED_AT, at))
+        }
+
+        /** 今日は休む。週の回数の確認は受け取った側でもう一度行う。 */
+        fun rest(context: Context, id: Long) {
+            context.startForegroundService(command(context, ACTION_REST, id))
         }
 
         private fun command(context: Context, action: String, id: Long) =

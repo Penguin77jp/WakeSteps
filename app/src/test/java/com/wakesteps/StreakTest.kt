@@ -73,7 +73,8 @@ class StreakTest {
         val sunday = friday.plusDays(2)
         val settings = AlarmSettings(enabled = true)
         assertEquals(friday.plusDays(1).withHour(7).withMinute(30), settings.nextWake(friday))
-        assertEquals(friday.withHour(23), settings.nextBedtimeReminder(friday))
-        assertEquals(sunday.withHour(22).withMinute(30), settings.nextBedtimeReminder(sunday))
+        // 就寝リマインダーは、スマホを置く目標（起床の6時間30分前）の30分前。
+        assertEquals(friday.plusDays(1).withHour(0).withMinute(30), settings.nextBedtimeReminder(friday))
+        assertEquals(sunday.plusDays(1).withHour(0).withMinute(0), settings.nextBedtimeReminder(sunday))
     }
 }

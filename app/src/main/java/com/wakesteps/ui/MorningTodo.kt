@@ -160,7 +160,9 @@ fun MorningTodo(onClose: () -> Unit, onEnd: () -> Unit) {
     val target = phase?.target ?: store.settings.outdoorMin
     val minutes = phase?.minutes ?: 0
     fun check(step: MorningStep) {
+        // 手順を済ませたことは活動として数える（厳しく見る30分は、静止の窓も数え直す）。
         MorningFlow.answer(context)
+        MorningFlow.activity(context)
         store.checkStep(step)
         chosen = null
         tick++

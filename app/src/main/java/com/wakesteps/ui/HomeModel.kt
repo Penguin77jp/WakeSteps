@@ -36,7 +36,13 @@ data class HomeUi(
     val proposal: WaitingProposal?,
     val history: List<Proposal>,
     val stats: Stats,
-    val latestPhoneUse: Instant? = null
+    val latestPhoneUse: Instant? = null,
+    /** 直近7日の、スマホを最後に使ってから起きるまでの中央値が7時間に届かない。起床を早める変更のそばに一言を添える。 */
+    val shortSleep: Boolean = false,
+    /** 正午以降で、二度寝の自己申告に答えていない。 */
+    val sleptAsk: Boolean = false,
+    /** 起床の自動調整の最後の結果。設定画面にだけ出す。 */
+    val advanceNote: String? = null
 )
 
 data class Stats(val lightDaysThisMonth: Int, val totalOutdoorMin: Int, val wakeSpreadMin: Int?)
@@ -82,7 +88,10 @@ fun loadHome(repository: WakeRepository, zone: ZoneId = ZoneId.systemDefault()):
         proposal = repository.waitingProposal(),
         history = repository.proposalHistory().sortedByDescending { it.decidedAt ?: it.createdAt },
         stats = stats(records, today),
-        latestPhoneUse = records.mapNotNull { it.phoneLastUse }.maxOrNull()
+        latestPhoneUse = records.mapNotNull { it.phoneLastUse }.maxOrNull(),
+        shortSleep = com.wakesteps.SleepOpportunity.short(repository.sleepMedian()),
+        sleptAsk = repository.sleptAgainDue(),
+        advanceNote = repository.advanceNote()
     )
 }
 

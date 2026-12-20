@@ -13,23 +13,29 @@ import java.time.ZoneId
 data class WakeSession(
     val id: Long,
     val startedAt: Long,
-    val goal: Int,
+    /** コードを読めないときの歩数に切り替えた時刻。0なら通常（コードを読んで終わる）。 */
+    val fallbackAt: Long,
     val interval: Int,
     val steps: Int,
     val ringing: Boolean,
     val reminderAt: Long,
     val reminderElapsed: Long,
     val date: LocalDate,
-    val scheduledWake: LocalTime
-)
+    val scheduledWake: LocalTime,
+    /** この日の鳴った回数。再通知で増える。 */
+    val rings: Int = 1
+) {
+    val fallback: Boolean get() = fallbackAt > 0
+    val goal: Int get() = WakeMethod.FALLBACK_STEPS
+}
 
-/** 起床の歩数に達してから外歩きを判定している間の状態。正午で打ち切る。 */
+/** 起床が済んでから外歩きを判定している間の状態。正午で打ち切る。 */
 data class OutdoorPhase(
     val date: LocalDate,
     val since: Instant,
     val scheduled: Instant,
     val target: Int,
-    /** 直近の起床セッションが終わった時刻。二度寝で鳴らし直すと since は最初の起床に戻るので、監視の起点にはこちらも使う。 */
+    /** 直近の起床セッションが終わった時刻。二度寝で鳴らし直すと since は最初の起床に戻るので、厳しく見る30分と監視の起点にはこちらを使う。成功日と外歩きの60分は since。 */
     val lastWake: Instant,
     val nudged: Boolean,
     val missNotified: Boolean,
@@ -49,15 +55,17 @@ class WakeStore(context: Context) {
             val time = LocalTime.ofSecondOfDay(preferences.getLong("time", 7 * 3600L))
                 .coerceIn(MANUAL_EARLIEST, MANUAL_LATEST)
             val weekend = LocalTime.ofSecondOfDay(preferences.getLong("weekend_time", 7 * 3600L + 30 * 60))
+            val sleepWindow = preferences.getInt("sleep_window", 480)
             return AlarmSettings(
                 enabled = preferences.getBoolean("enabled", false),
                 time = time,
                 interval = preferences.getInt("interval", 5).coerceIn(2, 10),
-                goal = preferences.getInt("goal", 30).coerceIn(20, 100),
                 soundUri = preferences.getString("sound_uri", null),
-                weekendTime = weekend.coerceIn(time.minusHours(1), time.plusHours(1)),
-                sleepWindow = preferences.getInt("sleep_window", 480),
-                outdoorMin = preferences.getInt("outdoor_min", 10).coerceIn(5, 30)
+                weekendTime = weekend.coerceIn(time.minusHours(1), minOf(time.plusHours(1), MANUAL_LATEST)),
+                sleepWindow = sleepWindow,
+                outdoorMin = preferences.getInt("outdoor_min", 10).coerceIn(5, 30),
+                phoneLead = PhoneTarget.clamp(preferences.getInt("phone_lead", PhoneTarget.START), sleepWindow),
+                autoAdvance = preferences.getBoolean("auto_advance", true)
             )
         }
 
@@ -69,7 +77,7 @@ class WakeStore(context: Context) {
             return WakeSession(
                 id = id,
                 startedAt = preferences.getLong("started_at", id),
-                goal = preferences.getInt("session_goal", 30),
+                fallbackAt = preferences.getLong("session_fallback_at", 0),
                 interval = preferences.getInt("session_interval", 5),
                 steps = preferences.getInt("steps", 0),
                 ringing = preferences.getBoolean("ringing", false),
@@ -77,7 +85,8 @@ class WakeStore(context: Context) {
                 reminderElapsed = preferences.getLong("reminder_elapsed", 0),
                 date = preferences.getString("session_date", null)?.let(LocalDate::parse) ?: scheduled.toLocalDate(),
                 scheduledWake = preferences.getString("session_wake", null)?.let(LocalTime::parse)
-                    ?: scheduled.toLocalTime().withSecond(0).withNano(0)
+                    ?: scheduled.toLocalTime().withSecond(0).withNano(0),
+                rings = records[preferences.getString("session_date", null)?.let(LocalDate::parse) ?: scheduled.toLocalDate()]?.ringCount ?: 1
             )
         }
 
@@ -231,7 +240,7 @@ class WakeStore(context: Context) {
             .putLong("weekend_time", settings.weekendTime.toSecondOfDay().toLong())
             .putInt("sleep_window", settings.sleepWindow)
             .putInt("outdoor_min", settings.outdoorMin)
-            .putInt("interval", settings.interval).putInt("goal", settings.goal)
+            .putInt("interval", settings.interval).putBoolean("auto_advance", settings.autoAdvance)
             .putString("sound_uri", settings.soundUri)
             .putString("alarm_days", dates.toString())
             .putHistory(history).persist()
@@ -264,7 +273,6 @@ class WakeStore(context: Context) {
             scheduledWake = scheduled.toLocalTime().withSecond(0).withNano(0),
             alarmStartedAt = Instant.ofEpochMilli(startedAt),
             ringCount = 1,
-            stepGoal = settings.goal,
             sleepiness = previous?.sleepiness,
             sleepStart = previous?.sleepStart,
             sleepEnd = previous?.sleepEnd,
@@ -274,7 +282,8 @@ class WakeStore(context: Context) {
             .putLong("started_at", startedAt)
             .putString("session_date", date.toString())
             .putString("session_wake", log.getValue(date).scheduledWake.toString())
-            .putInt("session_goal", settings.goal).putInt("session_interval", settings.interval)
+            .putLong("session_fallback_at", if (WakeMethod.startsInFallback(entranceHash)) startedAt else 0)
+            .putInt("session_interval", settings.interval)
             .putInt("steps", 0)
             .putBoolean("completed", false).putBoolean("ringing", true)
             .putRecords(log.values).persist()
@@ -301,7 +310,14 @@ class WakeStore(context: Context) {
         preferences.edit().putInt("steps", steps).apply()
     }
 
-    fun end(expectedId: Long, reachedAt: Instant): Boolean = locked {
+    /** 玄関のコードを読めないとき：このセッションを、この時刻からの200歩で終わる形に切り替える。 */
+    fun startFallback(expectedId: Long, now: Long): Boolean = locked {
+        val active = session?.takeIf { it.id == expectedId && !it.fallback } ?: return@locked false
+        preferences.edit().putLong("session_fallback_at", now).putInt("steps", 0).persist()
+        true
+    }
+
+    fun end(expectedId: Long, reachedAt: Instant, method: String): Boolean = locked {
         val active = session?.takeIf { it.id == expectedId } ?: return@locked false
         val log = records.toMutableMap()
         val record = log[active.date] ?: active.toRecord()
@@ -312,6 +328,7 @@ class WakeStore(context: Context) {
         log[active.date] = record.copy(
             goalReachedAt = wokeAt,
             minutesToGoal = Duration.between(started, wokeAt).toMinutes().coerceAtLeast(0),
+            wakeMethod = method,
             success = false
         )
         val scheduled = active.date.atTime(active.scheduledWake).atZone(ZoneId.systemDefault()).toInstant()
@@ -325,6 +342,66 @@ class WakeStore(context: Context) {
             .putRecords(log.values).persist()
         true
     }
+
+    /**
+     * 今日は休む：起床セッションを外歩きも二度寝の見守りも始めずに終え、その日を休みにする。
+     * 再通知の鳴り直しの回でも、外歩きの判定と確認を片づける。
+     */
+    internal fun endRest(expectedId: Long): Boolean = locked {
+        val active = session?.takeIf { it.id == expectedId } ?: return@locked false
+        val log = records.toMutableMap()
+        val record = log[active.date] ?: active.toRecord()
+        log[active.date] = record.copy(wakeMethod = WakeMethod.REST, success = null)
+        preferences.edit().clearOutdoor().clearConfirm().clearChecklist().remove("awake_until")
+            .remove("session").remove("reminder_at").remove("reminder_elapsed")
+            .putBoolean("ringing", false).putBoolean("completed", true)
+            .putRecords(log.values).persist()
+        true
+    }
+
+    /** 休みにした日付。週の回数の判定に使う。 */
+    internal val restDates: List<LocalDate>
+        get() = records.values.filter { it.wakeMethod == WakeMethod.REST }.map { it.date }
+
+    /** 玄関のコードの SHA-256（形式＋値）。画像や値そのものは持たない。 */
+    var entranceHash: String?
+        get() = preferences.getString("entrance_hash", null)
+        set(value) { preferences.edit().putString("entrance_hash", value).apply() }
+
+    /** 室内の手順の完了や歩行など、起きている印。静止を見る窓はここから数え直す。 */
+    var activityAt: Instant?
+        get() = preferences.getLong("activity_at", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+        set(value) { preferences.edit().putLong("activity_at", value?.toEpochMilli() ?: 0).apply() }
+
+    /** アラームの画面で本人がスキャナーを開いた時刻（0なら閉じている）。音量を下げるのは、この時刻から60秒だけ。 */
+    var scannerAt: Long
+        get() = preferences.getLong("scanner_at", 0)
+        set(value) { preferences.edit().putLong("scanner_at", value).apply() }
+
+    /** 自動で早める機能の最初の確認日、最後に評価した日、最後の結果（日付|advance か hold|理由）。 */
+    internal val advanceStart: LocalDate? get() = preferences.getString("advance_start", null)?.let(LocalDate::parse)
+    internal val advanceEval: LocalDate? get() = preferences.getString("advance_eval", null)?.let(LocalDate::parse)
+    internal val advanceResult: String? get() = preferences.getString("advance_result", null)
+
+    internal fun saveAdvanceStart(date: LocalDate) {
+        preferences.edit().putString("advance_start", date.toString()).apply()
+    }
+
+    internal fun saveAdvanceResult(date: LocalDate, advanced: Boolean, reason: String) {
+        preferences.edit().putString("advance_eval", date.toString())
+            .putString("advance_result", "$date|${if (advanced) "advance" else "hold"}|$reason").apply()
+    }
+
+    internal val phoneEval: LocalDate? get() = preferences.getString("phone_eval", null)?.let(LocalDate::parse)
+
+    internal fun savePhoneLead(lead: Int, date: LocalDate) {
+        preferences.edit().putInt("phone_lead", lead).putString("phone_eval", date.toString()).apply()
+    }
+
+    /** 自己申告を尋ねた日。同じ日に2回尋ねない。 */
+    var sleptAskedDate: String?
+        get() = preferences.getString("slept_asked", null)
+        set(value) { preferences.edit().putString("slept_asked", value).apply() }
 
     /** [flag]（nudged_date / miss_notified_date）に外歩きの日付を記録する。 */
     internal fun markOutdoor(flag: String) = locked {
@@ -361,15 +438,15 @@ class WakeStore(context: Context) {
         val wake = record.scheduledWake ?: return@locked null
         log[phase.date] = record.copy(
             ringCount = (record.ringCount ?: 1) + 1,
-            secondSleepAlarms = (record.secondSleepAlarms ?: 0) + 1,
-
+            secondSleepAlarms = (record.secondSleepAlarms ?: 0) + 1
         )
         val current = settings
         preferences.edit().clearOutdoor().clearConfirm().putLong("session", now)
             .putLong("started_at", now)
             .putString("session_date", phase.date.toString())
             .putString("session_wake", wake.toString())
-            .putInt("session_goal", current.goal).putInt("session_interval", current.interval)
+            .putLong("session_fallback_at", if (WakeMethod.startsInFallback(entranceHash)) now else 0)
+            .putInt("session_interval", current.interval)
             .putInt("steps", 0)
             .putBoolean("completed", false).putBoolean("ringing", true)
             .putRecords(log.values).persist()
@@ -392,7 +469,7 @@ class WakeStore(context: Context) {
 
     private fun WakeSession.toRecord() = DayRecord(
         date = date, scheduledWake = scheduledWake, alarmStartedAt = Instant.ofEpochMilli(startedAt),
-        ringCount = 1, stepGoal = goal, success = false
+        ringCount = 1, success = false
     )
 
     private fun readArray(key: String) = JSONArray(preferences.getString(key, "[]"))

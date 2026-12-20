@@ -47,11 +47,16 @@ private const val GENTLE_FADE_MS = 12_000L
 
 /** 二度寝の確認（優しい確認→3分後の確定）の流れ。 */
 internal object MorningFlow {
-    /** 第1段階：静止を検知した。通知・弱い振動・音を出し、3分後の第2段階を予約する。 */
+    /** 確認を始めた時点が、直近の起床から30分以内だったか。 */
+    private fun strictFor(store: WakeStore, confirm: GentleConfirm): Boolean =
+        SleepWatch.strictNow(store.outdoorPhase, Instant.ofEpochMilli(confirm.startedAt))
+
+    /** 第1段階：静止を検知した。通知・弱い振動・音を出し、数分後（厳しい間は2分、ふだんは3分）の第2段階を予約する。 */
     fun beginGentle(context: Context, now: Instant) {
         val store = WakeStore(context)
         val text = pickAvoiding(Coach.gentleChecks.size, store.recent("text"))
-        val fireAt = now.plus(Duration.ofMinutes(SleepWatch.CONFIRM_MIN)).toEpochMilli()
+        val strict = SleepWatch.strictNow(store.outdoorPhase, now)
+        val fireAt = now.plus(Duration.ofMinutes(SleepWatch.confirmMin(strict))).toEpochMilli()
         store.startConfirm(now.toEpochMilli(), fireAt, text)
         if (!AlarmSchedule(context).scheduleConfirm(fireAt)) {
             // 第2段階を予約できないなら、確認だけ出して放置することはしない。
@@ -68,28 +73,54 @@ internal object MorningFlow {
         val manager = context.getSystemService(NotificationManager::class.java)
         createChannels(manager)
         val (title, body) = Coach.gentleChecks[confirm.text.coerceIn(Coach.gentleChecks.indices)]
-        val awake = PendingIntent.getBroadcast(
-            context, 2, Intent(context, AlarmReceiver::class.java).setAction(ACTION_AWAKE),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        )
-        manager.notify(GENTLE_ID, Notification.Builder(context, GENTLE_CHANNEL)
+        val store = WakeStore(context)
+        val strict = strictFor(store, confirm)
+        val waitMs = (confirm.fireAt - confirm.startedAt).coerceAtLeast(60_000L)
+        val builder = Notification.Builder(context, GENTLE_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(body)
-            .setSubText(Coach.GENTLE_FACT)
-            .setStyle(Notification.BigTextStyle().bigText(body))
+            .setSubText(Coach.gentleFact(Duration.ofMillis(waitMs).toMinutes()))
+            .setStyle(Notification.BigTextStyle().bigText(if (strict) body + "\n" + Coach.GENTLE_STRICT_HINT else body))
             .setContentIntent(openApp(context))
-            .addAction(Notification.Action.Builder(null, Coach.GENTLE_BUTTON, awake).build())
             .setCategory(Notification.CATEGORY_REMINDER)
-            .setTimeoutAfter(Duration.ofMinutes(SleepWatch.CONFIRM_MIN).toMillis())
-            .build())
+            .setTimeoutAfter(waitMs)
+        if (!strict) {
+            val awake = PendingIntent.getBroadcast(
+                context, 2, Intent(context, AlarmReceiver::class.java).setAction(ACTION_AWAKE),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(Notification.Action.Builder(null, Coach.GENTLE_BUTTON, awake).build())
+        } else if (store.entranceHash != null) {
+            // 最初の30分は「起きてる」では止まらない。玄関のコードを読むと止まる。
+            val scan = PendingIntent.getActivity(
+                context, 9, Intent(context, ScanActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+            )
+            builder.addAction(Notification.Action.Builder(null, Coach.GENTLE_SCAN_BUTTON, scan).build())
+        }
+        manager.notify(GENTLE_ID, builder.build())
     }
 
     /** 「起きてる」、または画面オン（ロック解除）：確認をやめ、10分は確認し直さない。音は本体が見て止める。 */
     fun answer(context: Context) {
         val store = WakeStore(context)
-        if (store.confirm == null) return
+        val confirm = store.confirm ?: return
+        // 最初の30分は、応答やロック解除では確認を解かない。
+        if (!SleepWatch.answerDismisses(strictFor(store, confirm))) return
         store.answerAwake(System.currentTimeMillis())
+        dropConfirm(context)
+    }
+
+    /**
+     * 歩いた、室内の手順を終えた、玄関のコードを読んだ。起きている確かな印なので、確認を取り消し、
+     * 静止を見る窓をこの時刻から数え直す。
+     */
+    fun activity(context: Context) {
+        val store = WakeStore(context)
+        store.activityAt = Instant.now()
+        if (store.confirm == null) return
+        store.clearConfirm()
         dropConfirm(context)
     }
 
@@ -102,9 +133,10 @@ internal object MorningFlow {
         val now = Instant.now()
         val noon = phase.date.atTime(RECOVERY_DEADLINE).atZone(ZoneId.systemDefault()).toInstant()
         val interactive = context.getSystemService(PowerManager::class.java).isInteractive
-        val steps = if (interactive || now >= noon) null
+        val strict = strictFor(store, confirm)
+        val steps = if ((interactive && !strict) || now >= noon) null
         else withTimeoutOrNull(4_000) { healthClient(context)?.stepsBetween(Instant.ofEpochMilli(confirm.startedAt), now) }
-        if (!SleepWatch.confirmSleep(true, now, noon, interactive, steps)) {
+        if (!SleepWatch.confirmSleep(true, now, noon, interactive, steps, strict)) {
             // 画面オンか歩いていれば起きている。正午を過ぎていたら何もせず終わる。
             if (now < noon) store.answerAwake(System.currentTimeMillis()) else store.clearConfirm()
             dropConfirm(context)
@@ -299,7 +331,8 @@ class MorningService : Service() {
         val steps = withTimeoutOrNull(5_000) {
             healthClient(this@MorningService)?.stepsBetween(Instant.ofEpochMilli(confirm.startedAt), Instant.now())
         }
-        if ((steps ?: 0L) >= SleepWatch.STILL_STEPS) MorningFlow.answer(this)
+        val strict = SleepWatch.strictNow(store.outdoorPhase, Instant.ofEpochMilli(confirm.startedAt))
+        if ((steps ?: 0L) >= SleepWatch.walkSteps(strict)) MorningFlow.activity(this)
     }
 
     private fun active(): Boolean {

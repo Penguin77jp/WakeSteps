@@ -27,6 +27,9 @@ private const val ACTION_OUTDOOR = "com.wakesteps.OUTDOOR"
 private const val ACTION_NOON = "com.wakesteps.NOON"
 private const val ACTION_CONFIRM = "com.wakesteps.CONFIRM"
 internal const val ACTION_AWAKE = "com.wakesteps.AWAKE"
+internal const val ACTION_SLEPT_YES = "com.wakesteps.SLEPT_YES"
+internal const val ACTION_SLEPT_NO = "com.wakesteps.SLEPT_NO"
+internal const val SLEPT_DATE = "slept_date"
 private val SYSTEM_ACTIONS = setOf(
     Intent.ACTION_LOCKED_BOOT_COMPLETED,
     Intent.ACTION_TIME_CHANGED,
@@ -67,8 +70,12 @@ class AlarmSchedule(private val context: Context) {
         schedule(ACTION_NOON, at.toInstant().toEpochMilli())
     }
 
-    fun scheduleOutdoorCheck(at: Instant) {
-        schedule(ACTION_OUTDOOR, at.toEpochMilli())
+    /**
+     * 外歩きの確認の予約。[strict]（最初の起床から30分）は1分おきに画面オフでも確実に動かしたい。
+     * setExactAndAllowWhileIdle は Doze 中だと9分ほどに1回までに間引かれるので、この間だけ setAlarmClock を使う。
+     */
+    fun scheduleOutdoorCheck(at: Instant, strict: Boolean = false) {
+        schedule(ACTION_OUTDOOR, at.toEpochMilli(), alarmClock = strict)
     }
 
     /** 二度寝の確認の第2段階。Doze で遅れないよう setAlarmClock で予約する。 */
@@ -126,7 +133,7 @@ class AlarmSchedule(private val context: Context) {
         cancel(ACTION_RESUME)
     }
 
-    private fun schedule(action: String, at: Long, session: Long = 0): Boolean {
+    private fun schedule(action: String, at: Long, session: Long = 0, alarmClock: Boolean = false): Boolean {
         if (!canSchedule()) return false
         val intent = Intent(context, AlarmReceiver::class.java).setAction(action)
             .putExtra(TRIGGER_AT, at).putExtra(SESSION_ID, session)
@@ -134,7 +141,7 @@ class AlarmSchedule(private val context: Context) {
             val trigger = PendingIntent.getBroadcast(
                 context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            if (action == ACTION_BEDTIME || action == ACTION_OUTDOOR || action == ACTION_NOON) {
+            if (!alarmClock && (action == ACTION_BEDTIME || action == ACTION_OUTDOOR || action == ACTION_NOON)) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, trigger)
             } else {
                 alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, openApp(context)), trigger)
@@ -162,6 +169,13 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == ACTION_AWAKE) {
             MorningFlow.answer(context)
+            return
+        }
+        if (intent.action == ACTION_SLEPT_YES || intent.action == ACTION_SLEPT_NO) {
+            // 尋ねた日（通知に持たせた日付）に記録する。日付がない・読めないときは何も書かない。
+            val asked = intent.getStringExtra(SLEPT_DATE)?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+            if (asked != null) WakeRepository(context).recordSleptAgain(asked, intent.action == ACTION_SLEPT_YES)
+            else context.getSystemService(NotificationManager::class.java).cancel(SLEPT_NOTIFICATION)
             return
         }
         if (intent.action == ACTION_OUTDOOR || intent.action == ACTION_NOON || intent.action == ACTION_CONFIRM) {
@@ -231,7 +245,11 @@ class AlarmReceiver : BroadcastReceiver() {
             Intent.ACTION_MY_PACKAGE_REPLACED,
             AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
                 schedule.reschedule(settings)
-                if (store.outdoorPhase != null) schedule.scheduleOutdoorCheck(Instant.now().plusSeconds(60))
+                store.outdoorPhase?.let {
+                    val now = Instant.now()
+                    // 直近の起床から30分の間は、1分おきの確認に使う予約の種類（setAlarmClock）に揃える。
+                    schedule.scheduleOutdoorCheck(now.plusSeconds(60), SleepWatch.strictNow(it, now))
+                }
                 // 再起動・更新で予約と通知が消えるので、確認が保留中なら第2段階を残り時間で予約し直す。
                 store.confirm?.let {
                     schedule.scheduleConfirm(maxOf(it.fireAt, System.currentTimeMillis() + 1_000L))
@@ -257,14 +275,9 @@ class AlarmReceiver : BroadcastReceiver() {
 private fun showBedtime(context: Context, store: WakeStore) {
     val repository = WakeRepository(context)
     val days = repository.lastSevenDays().values.toList()
-    val paused = store.preferences.getBoolean("coach_paused", false)
-    val state = Coach.bedtimeState(days, repository.streak, repository.waitingProposal() != null, paused)
-    if (days.lastOrNull() == DayStatus.SUCCESS && paused) {
-        store.preferences.edit().putBoolean("coach_paused", false).apply()
-    }
-    if (state == BedtimeState.PAUSE) store.preferences.edit().putBoolean("coach_paused", true).apply()
+    val state = Coach.bedtimeState(days, repository.streak, repository.waitingProposal() != null)
     val tomorrow = java.time.LocalDate.now().plusDays(1)
-    val text = Coach.bedtimeText(state, tomorrow, store.settings.wakeTime(tomorrow), repository.streak) ?: return
+    val text = Coach.bedtimeText(state, tomorrow, store.settings.wakeTime(tomorrow), repository.streak)
     notifyCoach(context, BEDTIME_NOTIFICATION, text)
 }
 

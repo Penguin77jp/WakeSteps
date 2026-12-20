@@ -167,22 +167,33 @@ internal class WakeSheet(private val endpoint: String) {
         fun fillGuide(template: String, syncUrl: String): String =
             template.replace(URL_PLACEHOLDER, syncUrl.trim().trimEnd('?', '/'))
 
-        fun payload(settings: AlarmSettings, log: List<JSONObject>, history: List<Proposal>, guide: String): JSONObject {
+        /** 手動・自動の変更はシートにまだ行がないので、行全体を送る。AI の提案は状態だけを更新する。 */
+        fun fullRow(id: String): Boolean = id.startsWith("user-") || id.startsWith("auto-")
+
+        fun payload(settings: AlarmSettings, log: List<JSONObject>, history: List<Proposal>, guide: String, now: ZonedDateTime): JSONObject {
             val settingsRows = SettingRule.entries.map { rule ->
                 JSONObject().apply {
                     put("key", rule.key)
                     put("value", rule.value(settings))
                     put("min", if (rule == SettingRule.WEEKEND) settings.time.minusHours(1).toString() else rule.min)
-                    put("max", if (rule == SettingRule.WEEKEND) settings.time.plusHours(1).toString() else rule.max)
+                    put("max", if (rule == SettingRule.WEEKEND) minOf(settings.time.plusHours(1), MANUAL_LATEST).toString() else rule.max)
                     put("step_limit", rule.stepLimit)
                     put("rationale", rule.rationale)
                 }
+            } + JSONObject().apply {
+                // 読み取り専用。夜にスマホを置く目標の時刻（次の起床 − 起床の何分前か）。
+                put("key", "phone_target")
+                put("value", PhoneTarget.time(settings.nextWake(now).toLocalTime(), settings.phoneLead).toString())
+                put("min", "")
+                put("max", "")
+                put("step_limit", "読み取りのみ")
+                put("rationale", "夜にスマホを置く目標の時刻。起床の6時間30分前から、少しずつ早まる")
             }
             return JSONObject()
                 .put("settings", JSONArray(settingsRows))
                 .put("guide", guide)
                 .put("log", JSONArray(log))
-                .put("proposals", JSONArray(history.map { it.toJson(full = it.id.startsWith("user-")) }))
+                .put("proposals", JSONArray(history.map { it.toJson(full = fullRow(it.id)) }))
         }
     }
 }

@@ -5,6 +5,7 @@ import org.json.JSONObject
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.util.UUID
 
@@ -28,7 +29,7 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
         store.initialize(now().toLocalDate())
     }
 
-    /** 現在の設定。進行中の起床セッションは開始時点の歩数目標と再通知間隔を使う。 */
+    /** 現在の設定。進行中の起床セッションは開始時点の再通知間隔を使う。 */
     val settings: AlarmSettings get() = store.settings
 
     /** 現在の設定で次に鳴る予定の起床アラーム。無効時は null。 */
@@ -38,7 +39,7 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
     val nextBedtimeReminder: ZonedDateTime?
         get() = settings.let { if (it.enabled) it.nextBedtimeReminder(now()) else null }
 
-    /** 進行中の起床セッション（目標歩数、現在歩数、鳴動状態を含む）。 */
+    /** 進行中の起床セッション（歩数で止める場合の現在歩数、鳴動状態を含む）。 */
     val activeSession: WakeSession? get() = store.session
 
     /** 外歩きを判定中なら、その状態（起床時刻、目標分数）。 */
@@ -79,6 +80,101 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
 
     /** ローカルの日付別記録を新しい順で返す。Health Connect 由来の行の判定欄は空。 */
     fun dailyRecords(): List<DayRecord> = store.locked { snapshotRecords() }
+
+    /** 二度寝の自己申告。 */
+    fun recordSleptAgain(date: LocalDate, value: Boolean) {
+        store.locked {
+            val records = store.records.toMutableMap()
+            records[date] = (records[date] ?: DayRecord(date)).copy(sleptAgain = value)
+            store.saveRecords(records.values)
+        }
+        context.getSystemService(android.app.NotificationManager::class.java).cancel(SLEPT_NOTIFICATION)
+        WakeSync.request(context)
+    }
+
+    /** 休みにできる残り回数（今週）。 */
+    val restLeftThisWeek: Int get() = restLeft(store)
+
+    /** ホーム画面の自己申告カードを出すか。 */
+    fun sleptAgainDue(): Boolean = SelfReport.due(
+        store.locked { store.records[now().toLocalDate()] }, now().toLocalDate(), now().toLocalDateTime()
+    )
+
+    /** 直近7日の、スマホを最後に使ってから起きるまでの中央値（分）。3夜分に満たなければ null。 */
+    fun sleepMedian(): Long? = SleepOpportunity.median(store.locked { store.records.values }, now().toLocalDate(), now().zone)
+
+    /** 自動調整の最後の結果（設定画面だけに出す）。 */
+    fun advanceNote(): String? = store.advanceResult?.split("|", limit = 3)?.takeIf { it.size == 3 }?.let { (date, kind, reason) ->
+        val d = LocalDate.parse(date)
+        "${d.monthValue}/${d.dayOfMonth} " + (if (kind == "advance") "早めました" else "据え置き") + "：$reason"
+    }
+
+    /**
+     * 正午の見直し。起床時刻の自動調整（最初の14日は何もしない。そのあとは7日ごと）と、スマホを置く目標の見直し（3日ごと）。
+     * 早めたときは、その日の新しい時刻（明日の起床）を返す。
+     */
+    internal fun noonReview(): LocalTime? {
+        val zone = now().zone
+        val today = now().toLocalDate()
+        val advanced = store.locked {
+            val start = store.advanceStart ?: today.also { store.saveAdvanceStart(it) }
+            val current = settings
+            if (current.enabled && current.autoAdvance && AutoAdvance.due(start, store.advanceEval, today)) {
+                val instant = clock.instant()
+                val recent = proposalHistory().any {
+                    it.status == ProposalStatus.accepted && it.proposer != "auto" &&
+                        it.decidedAt?.let { at -> at > instant.minus(java.time.Duration.ofDays(7)) && at <= instant } == true
+                }
+                val records = store.records
+                val days = (7L downTo 1L).map { records[today.minusDays(it)] }
+                val decision = AutoAdvance.decide(current.time, current.weekendTime, days, recent, zone)
+                val updated = AutoAdvance.advanced(current)
+                if (!decision.advance) {
+                    store.saveAdvanceResult(today, false, decision.reason)
+                    return@locked null
+                }
+                val changes = listOf(SettingRule.WEEKDAY, SettingRule.WEEKEND).mapNotNull { rule ->
+                    val old = rule.value(current)
+                    val new = rule.value(updated)
+                    if (old == new) null else Proposal(
+                        id = "auto-${UUID.randomUUID()}", createdAt = instant, proposer = "auto",
+                        key = rule.key, value = new, reason = "自動で15分早めました。${decision.reason}",
+                        status = ProposalStatus.accepted, decidedAt = instant, oldValue = old
+                    )
+                }
+                if (changes.isEmpty() || rules.validateSettings(updated, manual = true) != null) {
+                    store.saveAdvanceResult(today, false, "起床時刻を動かせませんでした。")
+                    return@locked null
+                }
+                if (applySettings(updated, store.proposals + changes) !is ChangeResult.Applied) {
+                    store.saveAdvanceResult(today, false, "アラームを予約できませんでした。")
+                    return@locked null
+                }
+                store.saveAdvanceResult(today, true, decision.reason)
+                updated.wakeTime(today.plusDays(1))
+            } else null
+        }
+        reviewPhoneLead(today, zone)
+        if (advanced != null) WakeSync.request(context)
+        return advanced
+    }
+
+    private fun reviewPhoneLead(today: LocalDate, zone: java.time.ZoneId) = store.locked {
+        val current = settings
+        val last = store.phoneEval
+        if (last == null) return@locked store.savePhoneLead(current.phoneLead, today)
+        if (!PhoneTarget.due(last, today)) return@locked
+        val records = store.records
+        val nights = (2L downTo 0L).map { back ->
+            val date = today.minusDays(back)
+            val record = records[date]
+            val wake = record?.scheduledWake ?: current.wakeTime(date)
+            PhoneTarget.met(record?.phoneLastUse, date.atTime(wake).atZone(zone).toInstant(), current.phoneLead)
+        }
+        val next = PhoneTarget.next(current.phoneLead, current.sleepWindow, nights)
+        store.savePhoneLead(next, today)
+        if (next != current.phoneLead && current.enabled) AlarmSchedule(context).scheduleBedtime(settings)
+    }
 
     /** 日付の眠気（1〜5）を記録する。起床記録がまだない日にも入力できる。 */
     fun recordSleepiness(date: LocalDate, value: Int) {
@@ -143,7 +239,9 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
             }
 
             val rule = SettingRule.entries.firstOrNull { it.key == proposal.key }
-                ?: return@locked ChangeResult.Rejected("未知の設定項目です。")
+                ?: return@locked ChangeResult.Rejected(
+                    if (proposal.key == "wake_steps") "この項目は廃止されたため、操作できません。" else "未知の設定項目です。"
+                )
             if (target == ProposalStatus.accepted) {
                 rules.rejection(settings, proposal, history, instant)?.let { reason ->
                     store.saveProposals(transition(ProposalStatus.rejected_rule, reason))
@@ -190,23 +288,16 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
         val log = dates.sortedDescending().map { date ->
             val sessions = gym[date].orEmpty()
             val day = records[date] ?: DayRecord(date)
-            day.toJson().apply {
-                if (date <= today) {
-                    put("gym_count", if (sessions.any { it.minutes >= GymRules.MIN_SESSION_MIN }) 1 else 0)
-                    put("gym_min", sessions.sumOf { it.minutes })
-                    put("gym_start", sessions.minOfOrNull { it.start }?.toString() ?: JSONObject.NULL)
-                    put("gym_end", sessions.maxOfOrNull { it.end }?.toString() ?: JSONObject.NULL)
-                    put("gym_end_estimated", sessions.takeIf { it.isNotEmpty() }?.any { it.estimated } ?: JSONObject.NULL)
-                }
-                exercise[date]?.let { activityDay ->
-                    put("steps_day", activity.steps[date] ?: JSONObject.NULL)
-                    put("active_min", activityDay.activeMin ?: JSONObject.NULL)
-                    put("week_mode", activitySettings.mode(ActivityRules.monday(date)).name.lowercase())
-                    put("week_active_min", activityDay.weekActiveMin ?: JSONObject.NULL)
-                }
-            }
+            SheetLog.row(
+                day,
+                activeMin = exercise[date]?.activeMin,
+                gymMin = if (date <= today) sessions.sumOf { it.minutes } else null,
+                gymStart = if (date <= today) sessions.minOfOrNull { it.start } else null,
+                weekMode = exercise[date]?.let { activitySettings.mode(ActivityRules.monday(date)).name.lowercase() },
+                zone = now.zone
+            )
         }
-        WakeSheet.payload(settings, log, history, WakeSheet.guide(context, store.sheetUrl))
+        WakeSheet.payload(settings, log, history, WakeSheet.guide(context, store.sheetUrl), now)
     }
 
     private fun applySettings(updated: AlarmSettings, history: List<Proposal>): ChangeResult {

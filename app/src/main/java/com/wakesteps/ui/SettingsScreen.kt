@@ -68,7 +68,9 @@ class SettingsActions(
     val onRevert: (String) -> Unit,
     val onTestUrl: (String) -> Unit,
     val onCheckUpdate: () -> Unit,
-    val onTheme: (ThemeMode) -> Unit
+    val onTheme: (ThemeMode) -> Unit,
+    /** 玄関のコードとして読んだ形式と値を渡す（保存はハッシュだけ）。 */
+    val onEntrance: (Int, String) -> Unit
 )
 
 /** ⑥ 設定と履歴。範囲の制約は常に見せず、範囲外を選んだときだけその行に一言出す。 */
@@ -84,6 +86,7 @@ internal fun SettingsScreen(
     touch: TouchLog.Status?,
     theme: ThemeMode,
     music: MusicSyncModel,
+    entranceSet: Boolean,
     actions: SettingsActions
 ) {
     val palette = LocalPalette.current
@@ -98,6 +101,8 @@ internal fun SettingsScreen(
     fun pickTime(current: LocalTime, apply: (LocalTime) -> Unit) {
         TimePickerDialog(context, { _, h, m -> apply(LocalTime.of(h, m)) }, current.hour, current.minute, true).show()
     }
+    var scanning by remember { mutableStateOf(false) }
+    val caution = com.wakesteps.Coach.SHORT_SLEEP_CAUTION
     MusicSyncDialog(music, palette)
     Box(Modifier.fillMaxSize().background(palette.background)) {
         Column(
@@ -132,7 +137,8 @@ internal fun SettingsScreen(
                         )
                     }
                     Divider(palette)
-                    SettingRow("平日の起床", clock(draft.time), note("平日の起床"), palette) {
+                    SettingRow("平日の起床", clock(draft.time),
+                        note("平日の起床") ?: caution.takeIf { ui.shortSleep && draft.time < ui.settings.time }, palette) {
                         pickTime(draft.time) { time ->
                             if (time !in MANUAL_EARLIEST..MANUAL_LATEST) {
                                 notice = "平日の起床" to "4:00〜11:00の間で選べます"
@@ -145,11 +151,12 @@ internal fun SettingsScreen(
                         }
                     }
                     Divider(palette)
-                    SettingRow("休日の起床", clock(draft.weekendTime), note("休日の起床"), palette) {
+                    SettingRow("休日の起床", clock(draft.weekendTime),
+                        note("休日の起床") ?: caution.takeIf { ui.shortSleep && draft.weekendTime < ui.settings.weekendTime }, palette) {
                         pickTime(draft.weekendTime) { time ->
                             draft = draft.copy(weekendTime = time).withWeekendFollowing()
                             notice = if (draft.weekendTime != time)
-                                "休日の起床" to "平日の前後60分までなので ${clock(draft.weekendTime)} にしました" else null
+                                "休日の起床" to "平日の前後60分、11:00までなので ${clock(draft.weekendTime)} にしました" else null
                         }
                     }
                     Divider(palette)
@@ -158,11 +165,6 @@ internal fun SettingsScreen(
                         note("布団にいる時間"), palette,
                         { step("布団にいる時間", draft.sleepWindow - 15, 450..540, sleepLimit) { draft.copy(sleepWindow = it) } },
                         { step("布団にいる時間", draft.sleepWindow + 15, 450..540, sleepLimit) { draft.copy(sleepWindow = it) } })
-                    Divider(palette)
-                    val stepsLimit = "20〜100歩の間で選べます"
-                    Stepper("起床の歩数", "${draft.goal}歩", note("起床の歩数"), palette,
-                        { step("起床の歩数", draft.goal - 10, 20..100, stepsLimit) { draft.copy(goal = it) } },
-                        { step("起床の歩数", draft.goal + 10, 20..100, stepsLimit) { draft.copy(goal = it) } })
                     Divider(palette)
                     val outdoorLimit = "5〜30分の間で選べます"
                     Stepper("外歩き", "${draft.outdoorMin}分", note("外歩き"), palette,
@@ -175,6 +177,19 @@ internal fun SettingsScreen(
                         { step("再通知", draft.interval + 1, 2..10, intervalLimit) { draft.copy(interval = it) } })
                     Divider(palette)
                     SettingRow("アラーム音", soundTitle, null, palette, actions.onPickSound)
+                    Divider(palette)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("起床を少しずつ早める", color = palette.text, fontSize = 15.sp)
+                            Text("週に15分ずつ、9:00まで。睡眠の余裕と起床が安定した週だけ動きます。",
+                                color = palette.muted, fontSize = 12.sp)
+                            ui.advanceNote?.let { Text(it, color = palette.muted, fontSize = 12.sp) }
+                        }
+                        Switch(
+                            checked = draft.autoAdvance, onCheckedChange = { draft = draft.copy(autoAdvance = it) },
+                            colors = SwitchDefaults.colors(checkedTrackColor = palette.accent, checkedThumbColor = palette.onAccent)
+                        )
+                    }
                 }
             }
             Button(
@@ -183,6 +198,27 @@ internal fun SettingsScreen(
                 shape = RoundedCornerShape(16.dp)
             ) { Text("保存する", fontWeight = FontWeight.Bold) }
             if (message.isNotEmpty()) Text(message, color = palette.highlight, fontSize = 13.sp)
+
+            Text("玄関のコード", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Panel(palette, Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("玄関にある QR コードかバーコードを1つ登録します。アラームは、このコードを読むと止まります。" +
+                        "コードそのものは保存せず、照合用の値だけを端末に残します。画像も保存しません。",
+                        color = palette.muted, fontSize = 13.sp)
+                    Text(if (entranceSet) "登録済み" else "未登録（それまでは歩数で止まります）", color = palette.text, fontSize = 14.sp)
+                    if (scanning) {
+                        ScannerPanel(
+                            onCode = { format, value -> scanning = false; actions.onEntrance(format, value) },
+                            textColor = palette.text
+                        )
+                        OutlinedButton(onClick = { scanning = false }) { Text("やめる", color = palette.text) }
+                    } else {
+                        Button(onClick = { scanning = true }, colors = accentButton(palette)) {
+                            Text(if (entranceSet) "登録し直す" else "カメラで登録")
+                        }
+                    }
+                }
+            }
 
             Text("音楽", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             MusicCard(music.info, palette, music::open)
@@ -297,7 +333,7 @@ private fun keyName(key: String) = when (key) {
     SettingRule.WEEKDAY.key -> "平日の起床"
     SettingRule.WEEKEND.key -> "休日の起床"
     SettingRule.SLEEP.key -> "布団にいる時間（分）"
-    SettingRule.STEPS.key -> "起床の歩数"
+    "wake_steps" -> "起床の歩数（廃止）"
     SettingRule.OUTDOOR.key -> "外歩き（分）"
     SettingRule.REALARM.key -> "再通知（分）"
     else -> key

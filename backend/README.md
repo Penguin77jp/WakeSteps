@@ -42,7 +42,21 @@
 
 手でやる場合は **デプロイ → デプロイを管理 → 編集（鉛筆）→ バージョン：新バージョン → デプロイ** の順に進める。この手順なら URL は変わりません（「新しいデプロイ」を選ぶと URL が変わります）。
 
-運動データの列は、更新版のアプリと Apps Script を使うと既存の `log` タブの末尾に追加されます。週間累計は月曜からその日までの歩行分がそろっている日に入ります。
+## log タブの列
+
+`log` タブは次の17列だけです（この順）。時刻（`phone_last_use`、`goal_reached_at`、`gym_start`）は端末の現地時刻の `HH:mm` で入ります。
+
+`date`、`phone_last_use`、`scheduled_wake`、`goal_reached_at`、`ring_count`、`wake_method`（`qr` / `fallback` / `rest` / `steps`）、`second_sleep_alarms`、`slept_again`、`outdoor_minutes`、`success`、`recovery_walk`、`streak`、`sleepiness`、`active_min`、`gym_min`、`gym_start`、`week_mode`
+
+`settings` タブには読み取り専用の `phone_target`（夜にスマホを置く目標の時刻、`HH:mm`）が入ります。
+
+### 古い列からの移行
+
+更新した Code.gs をデプロイすると、次にシートへ書き込む・読み取るときに、`log` タブの見出しが上の17列と違えば自動で移行します。
+
+- 先に `log` タブを丸ごと複製して `log_backup`（あれば `log_backup_2` …）として残します。中身が同じ退避がすでにあれば増やしません。
+- 列の名前で対応づけて行を組み直します。`wake_method` は、古い行で `goal_reached_at` があれば `steps` にします。ISO 形式（UTC）の時刻は Asia/Tokyo の `HH:mm` にします。使わなくなった列は消します。
+- 行の書き換えは1回の書き込みで行い、同じロックの中で動きます。途中で止まっても次の呼び出しがやり直せます。すでに移行した表に対しては何も変わりません。
 
 ## AI（Muse など）に渡すもの
 

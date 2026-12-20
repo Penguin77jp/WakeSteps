@@ -59,7 +59,9 @@ internal fun dayFromJson(row: JSONObject) = DayRecord(
     outdoorMinutes = row.field("outdoor_minutes")?.toInt(),
     secondSleepAlarms = row.field("second_sleep_alarms")?.toInt(),
     recoveryWalk = row.field("recovery_walk")?.toBooleanStrictOrNull(),
-    phoneLastUse = row.field("phone_last_use")?.let(Instant::parse)
+    phoneLastUse = row.field("phone_last_use")?.let(Instant::parse),
+    wakeMethod = row.field("wake_method"),
+    sleptAgain = row.field("slept_again")?.toBooleanStrictOrNull()
 )
 
 internal fun DayRecord.toJson() = JSONObject().apply {
@@ -84,4 +86,6 @@ internal fun DayRecord.toJson() = JSONObject().apply {
     put("second_sleep_alarms", secondSleepAlarms ?: JSONObject.NULL)
     put("recovery_walk", recoveryWalk ?: JSONObject.NULL)
     put("phone_last_use", phoneLastUse?.toString() ?: JSONObject.NULL)
+    put("wake_method", wakeMethod ?: JSONObject.NULL)
+    put("slept_again", sleptAgain ?: JSONObject.NULL)
 }

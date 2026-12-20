@@ -33,7 +33,11 @@ data class DayRecord(
     /** 失敗した日に正午までに外歩きの目標を満たしたか。保護を使う条件になる。 */
     val recoveryWalk: Boolean? = null,
     /** 前夜に最後にスマホを使った時刻（使用状況へのアクセスを許可したときだけ）。 */
-    val phoneLastUse: Instant? = null
+    val phoneLastUse: Instant? = null,
+    /** 起床の終わり方（qr / fallback / rest）。過去の記録は空で、歩数で終えたものとして扱う。 */
+    val wakeMethod: String? = null,
+    /** 正午以降の自己申告：もう一度寝たか。 */
+    val sleptAgain: Boolean? = null
 )
 
 data class StreakDay(val status: DayStatus, val streak: Int)
@@ -42,7 +46,7 @@ data class StreakResult(val streak: Int, val remainingProtections: Int, val days
 internal fun reachedInTime(scheduled: Instant, reached: Instant): Boolean =
     reached >= scheduled && reached <= scheduled.plus(Duration.ofMinutes(30))
 
-/** 成功日：予定時刻から30分以内に起床の歩数へ達し、そこから60分以内に外歩きの目標を満たした。 */
+/** 成功日：予定時刻から30分以内に起床を済ませ、そこから60分以内に外歩きの目標を満たした。 */
 internal fun isSuccessfulDay(scheduled: Instant, wokeAt: Instant, outdoorAt: Instant?): Boolean =
     reachedInTime(scheduled, wokeAt) && outdoorAt != null &&
         outdoorAt >= wokeAt && outdoorAt <= wokeAt.plus(Duration.ofMinutes(OUTDOOR_WINDOW_MIN))
@@ -110,6 +114,7 @@ object StreakCalculator {
             }
             val record = records[date]?.takeIf { it.source == "app" }
             val status = when {
+                record?.wakeMethod == WakeMethod.REST -> DayStatus.REST
                 record?.success == true -> {
                     streak++
                     DayStatus.SUCCESS

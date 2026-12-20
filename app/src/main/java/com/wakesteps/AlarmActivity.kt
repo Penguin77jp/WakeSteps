@@ -13,10 +13,11 @@ import androidx.compose.runtime.setValue
 import com.wakesteps.ui.AlarmContent
 import java.time.ZoneId
 
-/** ロック画面の上に全画面で出すアラーム。見るのは残り歩数だけ。起床すると自動で閉じる。 */
+/** ロック画面の上に全画面で出すアラーム。玄関のコードを読むと自動で閉じる。 */
 class AlarmActivity : ComponentActivity() {
     private val store by lazy { WakeStore(this) }
     private var session by mutableStateOf<WakeSession?>(null)
+    private var restCount by mutableStateOf(0)
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refresh() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,14 +37,15 @@ class AlarmActivity : ComponentActivity() {
             val active = session ?: return@setContent
             val late = System.currentTimeMillis() > active.date.atTime(active.scheduledWake)
                 .atZone(ZoneId.systemDefault()).plusMinutes(30).toInstant().toEpochMilli()
-            AlarmContent(active, late) { WakeService.silence(this, active.id) }
+            AlarmContent(active, late, restCount, store.entranceHash != null, alarmActions(this, store, active))
         }
     }
 
     private fun refresh() {
         session = store.session
+        restCount = restLeft(store)
         if (session == null) {
-            // 起床の歩数に届いたら、そのまま朝のTODOへつなぐ。
+            // 起床が済んだら、そのまま朝のTODOへつなぐ。
             if (store.outdoorPhase != null) startActivity(MorningLauncher.screen(this))
             finish()
         }

@@ -79,7 +79,7 @@ class WidgetTest {
         val evening = build(at(22))
         assertEquals("明日の朝", evening.nightTitle)
         assertEquals("7:00", evening.nightTime)
-        assertEquals("23:00", evening.bedtime)
+        assertEquals("0:30", evening.bedtime)
         assertEquals("12日連続", evening.streakText)
         val afterMidnight = build(at(1, 0, day = 2))
         assertEquals("今朝", afterMidnight.nightTitle)

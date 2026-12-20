@@ -26,20 +26,21 @@ class OutdoorTest {
         assertFalse(isSuccessfulDay(wake, wake.plusSeconds(31 * 60), wake.plusSeconds(40 * 60)))
     }
 
-    @Test fun bedtimeIsCalmAfterFailureAndPausesAfterThreeFailures() {
+    @Test fun bedtimeIsCalmAfterFailureAndNeverPauses() {
         val f = DayStatus.FAILURE
         val s = DayStatus.SUCCESS
-        assertEquals(BedtimeState.FAILED_TODAY, Coach.bedtimeState(listOf(s, s, f), 0, true, false))
-        assertEquals(BedtimeState.PAUSE, Coach.bedtimeState(listOf(s, f, f, f), 0, false, false))
-        assertEquals(BedtimeState.SILENT, Coach.bedtimeState(listOf(f, f, f), 0, false, true))
-        assertEquals(BedtimeState.MILESTONE, Coach.bedtimeState(listOf(s, s), 6, true, false))
-        assertEquals(BedtimeState.PROPOSAL, Coach.bedtimeState(listOf(s, s), 4, true, false))
-        assertNull(Coach.bedtimeText(BedtimeState.SILENT, LocalDate.now(), LocalTime.of(7, 0), 0))
+        assertEquals(BedtimeState.FAILED_TODAY, Coach.bedtimeState(listOf(s, s, f), 0, true))
+        // 3日続けて成功しなくても、お知らせは止めない。やさしい文面のまま。
+        assertEquals(BedtimeState.FAILED_TODAY, Coach.bedtimeState(listOf(s, f, f, f), 0, false))
+        assertEquals(BedtimeState.FAILED_TODAY, Coach.bedtimeState(listOf(f, f, f), 0, false))
+        assertEquals(BedtimeState.MILESTONE, Coach.bedtimeState(listOf(s, s), 6, true))
+        assertEquals(BedtimeState.PROPOSAL, Coach.bedtimeState(listOf(s, s), 4, true))
+        assertEquals(setOf("NORMAL", "FAILED_TODAY", "PROTECTED_TODAY", "MILESTONE", "PROPOSAL"), BedtimeState.entries.map { it.name }.toSet())
         val texts = (0L until 7L).map {
             Coach.bedtimeText(BedtimeState.NORMAL, LocalDate.parse("2026-12-01").plusDays(it), LocalTime.of(7, 0), 3)
         }
         assertEquals(7, texts.toSet().size)
-        Coach.bedtimeText(BedtimeState.FAILED_TODAY, LocalDate.now(), LocalTime.of(7, 0), 0)!!.let {
+        Coach.bedtimeText(BedtimeState.FAILED_TODAY, LocalDate.now(), LocalTime.of(7, 0), 0).let {
             assertFalse((it.first + it.second).contains("失敗"))
         }
     }

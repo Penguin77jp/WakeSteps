@@ -163,7 +163,8 @@ class MainActivity : ComponentActivity() {
                 // アラームが鳴っている間だけは、ボトムナビを出さずに全画面で表示する。許可が欠けていても止められるように先に見る。
                 if (screen == Screen.ALARM) {
                     state.session?.let { session ->
-                        AlarmContent(session, isLate(session)) { WakeService.silence(this@MainActivity, session.id) }
+                        AlarmContent(session, isLate(session), remember(state.now) { restLeft(store) },
+                            store.entranceHash != null, alarmActions(this@MainActivity, store, session))
                     }
                     return@MaterialTheme
                 }
@@ -195,9 +196,9 @@ class MainActivity : ComponentActivity() {
                         when (tab) {
                             Tab.HOME -> when (screen) {
                                 // 朝の外歩き中は朝のTODOと同じ画面。「閉じる」でホームへ、ホームから戻れる。
-                                Screen.MORNING -> if (morningClosed) HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }) {
+                                Screen.MORNING -> if (morningClosed) HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain, onMorning = {
                                     morningClosed = false
-                                } else MorningTodo(onClose = {
+                                }) else MorningTodo(onClose = {
                                     MorningLauncher.dismissed(this@MainActivity)
                                     morningClosed = true
                                 }, onEnd = ::refreshState)
@@ -206,7 +207,7 @@ class MainActivity : ComponentActivity() {
                                     store.preferences.edit().putString("celebrated_date", state.now.toLocalDate().toString()).apply()
                                     refreshState()
                                 }
-                                else -> HomeScreen(state, recentForHome, { tab = Tab.SETTINGS })
+                                else -> HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain)
                             }
                             Tab.EXERCISE -> ExerciseScreen(exercise, ExerciseActions(
                                 onStart = {
@@ -234,7 +235,7 @@ class MainActivity : ComponentActivity() {
                                     refreshGymRecords()
                                 }
                             ))
-                            Tab.SETTINGS -> SettingsScreen(state, soundTitle(), chosenSound, message, store.sheetUrl, syncStatus, usageAllowed, touchStatus, theme, music, SettingsActions(
+                            Tab.SETTINGS -> SettingsScreen(state, soundTitle(), chosenSound, message, store.sheetUrl, syncStatus, usageAllowed, touchStatus, theme, music, store.entranceHash != null, SettingsActions(
                                 onBack = { tab = Tab.HOME },
                                 onSave = ::applySettings,
                                 onPickSound = ::chooseSound,
@@ -244,6 +245,11 @@ class MainActivity : ComponentActivity() {
                                 onTheme = { mode ->
                                     theme = mode
                                     store.preferences.edit().putString("theme_mode", mode.name).apply()
+                                },
+                                onEntrance = { format, value ->
+                                    store.entranceHash = EntranceCode.hash(format, value)
+                                    Toast.makeText(this@MainActivity, "玄関のコードを登録しました。", Toast.LENGTH_SHORT).show()
+                                    refreshState()
                                 }
                             ))
                         }
@@ -259,7 +265,7 @@ class MainActivity : ComponentActivity() {
                         containerColor = Color(0xFF171C2E)
                     ) {
                         ProposalContent(
-                            proposal,
+                            proposal, state.shortSleep,
                             onApprove = { proposalDismissed = proposal.id; report(repository.approve(proposal.id), "設定を変更しました。") },
                             onDecline = { proposalDismissed = proposal.id; report(repository.decline(proposal.id), null) }
                         )
@@ -462,6 +468,11 @@ class MainActivity : ComponentActivity() {
                 syncStatus = "つながりました。保存して同期を始めました。"
             } else syncStatus = error
         }
+    }
+
+    private fun answerSleptAgain(value: Boolean) {
+        repository.recordSleptAgain(LocalDate.now(), value)
+        refreshState()
     }
 
     private fun recordSleepiness(level: Int) {

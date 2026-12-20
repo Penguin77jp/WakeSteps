@@ -82,6 +82,15 @@
             android:taskAffinity=""
             android:turnScreenOn="true" />
 
+        <!-- 二度寝の確認を、玄関のコードを読んで解く。 -->
+        <activity
+            android:name=".ScanActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:taskAffinity="" />
+
         <activity android:name=".HealthPermissionsActivity" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />

@@ -64,6 +64,60 @@ class SleepWatchTest {
         assertFalse(SleepWatch.confirmSleep(true, noon, noon, false, 0))
     }
 
+    @Test fun strictFirstThirtyMinutesUseFourMinuteWindowAndIgnoreTheScreen() {
+        assertTrue(SleepWatch.strict(since, min(29)))
+        assertFalse(SleepWatch.strict(since, min(30)))
+        assertEquals(4L, SleepWatch.windowMin(true, 15))
+        assertEquals(15L, SleepWatch.windowMin(false, 15))
+        assertEquals(1L, SleepWatch.checkMin(true))
+        assertEquals(5L, SleepWatch.checkMin(false))
+        assertEquals(2L, SleepWatch.confirmMin(true))
+        assertEquals(3L, SleepWatch.confirmMin(false))
+        // 画面が点いていても静止（4分歩いていない）で確認を始める。4分たつまでは始めない。
+        assertTrue(SleepWatch.still(since, min(4), 4, 0, true, null, strict = true))
+        assertFalse(SleepWatch.still(since, min(3), 4, 0, true, null, strict = true))
+        assertFalse(SleepWatch.still(since, min(4), 4, 0, true, null, strict = false))
+        // 「起きてる」の猶予は厳しい間は効かない。歩数が読めなければ始めない。
+        assertTrue(SleepWatch.still(since, min(10), 4, 0, false, min(15), strict = true))
+        assertFalse(SleepWatch.still(since, min(10), 4, null, true, null, strict = true))
+        assertFalse(SleepWatch.phoneInBed(since, min(10), 4, 0, true, null, strict = true))
+    }
+
+    @Test fun strictConfirmationNeedsTwentyStepsAndIsNotDismissedByTheScreenOrAnswer() {
+        val noon = Instant.parse("2026-12-02T03:00:00Z")
+        val now = min(10)
+        assertTrue(SleepWatch.confirmSleep(true, now, noon, true, 19, strict = true))
+        assertFalse(SleepWatch.confirmSleep(true, now, noon, true, 20, strict = true))
+        assertTrue(SleepWatch.confirmSleep(true, now, noon, true, 3, strict = true))
+        assertFalse(SleepWatch.confirmSleep(true, now, noon, true, 0, strict = false))
+        assertEquals(20L, SleepWatch.walkSteps(true))
+        assertEquals(5L, SleepWatch.walkSteps(false))
+        assertFalse(SleepWatch.answerDismisses(true))
+        assertTrue(SleepWatch.answerDismisses(false))
+    }
+
+    @Test fun strictPeriodCountsFromTheLatestWake() {
+        val phase = OutdoorPhase(
+            date = java.time.LocalDate.parse("2026-12-02"), since = since, scheduled = since, target = 10,
+            lastWake = min(28), nudged = false, missNotified = false, minutes = 0
+        )
+        // 最初の起床から30分を過ぎていても、28分に鳴らし直して起きたなら、そこからまた30分は厳しく見る。
+        assertFalse(SleepWatch.strict(since, min(40)))
+        assertTrue(SleepWatch.strictNow(phase, min(40)))
+        assertTrue(SleepWatch.strictNow(phase, min(57)))
+        assertFalse(SleepWatch.strictNow(phase, min(58)))
+        assertTrue(SleepWatch.strictNow(null, min(90)))
+    }
+
+    @Test fun indoorActivityRestartsTheStillnessWindow() {
+        val activity = min(12)
+        val origin = SleepWatch.origin(since, null, activity)
+        assertEquals(activity, origin)
+        assertEquals(since, SleepWatch.origin(since, null, since.minusSeconds(60)))
+        assertFalse(SleepWatch.still(origin, min(15), 4, 0, false, null, strict = true))
+        assertTrue(SleepWatch.still(origin, min(16), 4, 0, false, null, strict = true))
+    }
+
     @Test fun volumeFadesLinearlyAndStaysInRange() {
         assertEquals(0.1f, fadeVolume(0, 18_000, 0.1f, 0.5f), 1e-6f)
         assertEquals(0.3f, fadeVolume(9_000, 18_000, 0.1f, 0.5f), 1e-6f)

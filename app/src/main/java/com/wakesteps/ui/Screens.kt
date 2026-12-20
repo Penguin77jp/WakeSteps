@@ -33,11 +33,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -134,7 +138,10 @@ private fun StatsRow(ui: HomeUi, palette: Palette) {
  * それでも収まらないほど低い画面や大きな文字設定では、炎を元の大きさに戻してスクロールにする。
  */
 @Composable
-fun HomeScreen(ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, onMorning: (() -> Unit)? = null) {
+fun HomeScreen(
+    ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, onMorning: (() -> Unit)? = null,
+    onSleptAgain: ((Boolean) -> Unit)? = null
+) {
     val palette = LocalPalette.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val fits = maxHeight >= 640.dp && LocalDensity.current.fontScale <= 1.3f
@@ -147,19 +154,35 @@ fun HomeScreen(ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, onMo
                     StreakHero(ui, palette, (maxHeight - text).coerceIn(0.dp, glowMax))
                 }
             } else StreakHero(ui, palette)
-            HomeCards(ui, recent, onSettings, palette, onMorning)
+            HomeCards(ui, recent, onSettings, palette, onMorning, onSleptAgain)
         }
     }
 }
 
 @Composable
-private fun HomeCards(ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, palette: Palette, onMorning: (() -> Unit)?) {
+private fun HomeCards(
+    ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, palette: Palette, onMorning: (() -> Unit)?,
+    onSleptAgain: ((Boolean) -> Unit)?
+) {
     val day = isDaytime(ui)
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         // 朝のTODOを閉じたあと、ここから戻れる。
         if (onMorning != null) {
             Button(onClick = onMorning, modifier = Modifier.fillMaxWidth(), colors = accentButton(palette)) {
                 Text(com.wakesteps.Coach.MORNING_HEADLINE, fontWeight = FontWeight.Bold)
+            }
+        }
+        // 正午以降、答えるまで出す自己申告。
+        if (ui.sleptAsk && onSleptAgain != null) {
+            Panel(palette, Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(com.wakesteps.Coach.SLEPT_TITLE, color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text(com.wakesteps.Coach.SLEPT_BODY, color = palette.muted, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { onSleptAgain(true) }, colors = accentButton(palette)) { Text(com.wakesteps.Coach.SLEPT_YES) }
+                        OutlinedButton(onClick = { onSleptAgain(false) }) { Text(com.wakesteps.Coach.SLEPT_NO, color = palette.text) }
+                    }
+                }
             }
         }
         if (!ui.settings.enabled) {
@@ -265,10 +288,26 @@ private fun TodayCard(ui: HomeUi, palette: Palette) {
     }
 }
 
-/** ② 鳴っている間（ロック画面の全画面表示とアプリ内で共通）。見るのは残り歩数だけ。 */
+/** アラームの画面から出す操作。コードの照合や保存は呼び出し側が持つ。 */
+class AlarmActions(
+    val onSilence: () -> Unit,
+    /** 読んだコードを渡す。玄関のコードなら true（このあと画面が閉じる）。 */
+    val onCode: (format: Int, value: String) -> Boolean,
+    val onFallback: () -> Unit,
+    val onRest: () -> Unit,
+    /** 本人がスキャナーを開いた。音量を下げるのは、このあとの60秒だけ。 */
+    val onScannerOpened: () -> Unit = {}
+)
+
+private val AlarmText = Color(0xFFF3F1EA)
+private val AlarmMuted = Color(0xFFC9CFDD)
+private val AlarmFaint = Color(0xFFA9B1C4)
+
+/** ② 鳴っている間（ロック画面の全画面表示とアプリ内で共通）。玄関のコードを読むと止まる。読めないときだけ歩数。 */
 @Composable
-fun AlarmContent(session: WakeSession, late: Boolean, onSilence: () -> Unit) {
+fun AlarmContent(session: WakeSession, late: Boolean, restLeft: Int, hasCode: Boolean, actions: AlarmActions) {
     val remaining = max(0, session.goal - session.steps)
+    var hint by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     Box(
         Modifier.fillMaxSize().background(
             Brush.radialGradient(
@@ -278,45 +317,118 @@ fun AlarmContent(session: WakeSession, late: Boolean, onSilence: () -> Unit) {
         )
     ) {
         Column(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Spacer(Modifier.height(40.dp))
-            Text(if (session.ringing) "起床アラーム" else "音は止まっています", color = Color(0xFFC9CFDD), fontSize = 15.sp)
-            Text(clock(session.scheduledWake), color = Color(0xFFF3F1EA), fontSize = 44.sp)
-            Spacer(Modifier.weight(1f))
-            val pulse = rememberInfiniteTransition(label = "pulse")
-            val p by pulse.animateFloat(0f, 1f, infiniteRepeatable(tween(2000, easing = LinearEasing)), label = "p")
-            Box(contentAlignment = Alignment.Center) {
-                Canvas(Modifier.size(260.dp).scale(1f + 0.35f * p)) {
-                    drawCircle(Color(0xFFFF9F45).copy(alpha = 0.5f * (1 - p)), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-                }
-                ProgressRing(session.steps / session.goal.toFloat(), Color(0xFFFF9F45), Color(0x1AFFFFFF), 260.dp, 18.dp) {
+            Text(if (session.ringing) "起床アラーム" else "音は止まっています", color = AlarmMuted, fontSize = 15.sp)
+            Text(clock(session.scheduledWake), color = AlarmText, fontSize = 44.sp)
+            if (session.fallback) {
+                Spacer(Modifier.height(8.dp))
+                ProgressRing(session.steps / session.goal.toFloat(), Color(0xFFFF9F45), Color(0x1AFFFFFF), 220.dp, 16.dp) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.semantics { contentDescription = "あと${remaining}歩" }) {
-                        Text("あと", color = Color(0xFFC9CFDD), fontSize = 16.sp)
-                        Text("$remaining", color = Color(0xFFF3F1EA), fontSize = 84.sp, fontWeight = FontWeight.Bold, lineHeight = 84.sp)
-                        Text("歩", color = Color(0xFFC9CFDD), fontSize = 16.sp)
+                        Text("あと", color = AlarmMuted, fontSize = 16.sp)
+                        Text("$remaining", color = AlarmText, fontSize = 72.sp, fontWeight = FontWeight.Bold, lineHeight = 72.sp)
+                        Text("歩", color = AlarmMuted, fontSize = 16.sp)
                     }
                 }
-            }
-            Spacer(Modifier.height(32.dp))
-            Text(if (late) "まだ間に合う" else "歩けば止まる", color = Color(0xFFF3F1EA), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(
-                if (late) "今起きれば、朝の光は浴びられる" else "布団から出て、まずは${session.goal}歩",
-                color = Color(0xFFC9CFDD), fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp)
-            )
-            Spacer(Modifier.weight(1f))
-            if (session.ringing) {
-                OutlinedButton(onClick = onSilence) { Text("音を止める", color = Color(0xFFE4E7EF)) }
-                Text("止めても、歩くまで${session.interval}分ごとにまた鳴ります", color = Color(0xFFA9B1C4),
-                    fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                Text(if (late) "まだ間に合う" else "歩けば止まる", color = AlarmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (late) "今起きれば、朝の光は浴びられる" else com.wakesteps.Coach.alarmFallbackHint(session.goal),
+                    color = AlarmMuted, fontSize = 14.sp
+                )
             } else {
-                Text("${session.interval}分ごとにまた鳴ります", color = Color(0xFFA9B1C4), fontSize = 12.sp)
+                Text(if (late) "まだ間に合う" else com.wakesteps.Coach.ALARM_SCAN_TITLE, color = AlarmText, fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                Text(
+                    if (late) "今起きれば、朝の光は浴びられる" else com.wakesteps.Coach.ALARM_SCAN_HINT,
+                    color = AlarmMuted, fontSize = 14.sp, textAlign = TextAlign.Center
+                )
+                // カメラは本人が押すまで開かない。鳴らし直し・音を止めたときは閉じた状態に戻る。
+                var scanning by remember(session.rings, session.ringing) { androidx.compose.runtime.mutableStateOf(false) }
+                if (scanning) {
+                    ScannerPanel(
+                        onCode = { format, value ->
+                            hint = if (actions.onCode(format, value)) null else com.wakesteps.Coach.ALARM_WRONG_CODE
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    Button(
+                        onClick = { scanning = true; actions.onScannerOpened() },
+                        modifier = Modifier.fillMaxWidth().height(64.dp)
+                    ) { Text(com.wakesteps.Coach.GENTLE_SCAN_BUTTON, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+                }
+                hint?.let { Text(it, color = Color(0xFFFFD27A), fontSize = 14.sp, textAlign = TextAlign.Center) }
             }
+            if (session.ringing) {
+                OutlinedButton(onClick = actions.onSilence) { Text("音を止める", color = Color(0xFFE4E7EF)) }
+                Text(
+                    "止めても、${if (session.fallback) "歩く" else "コードを読む"}まで${session.interval}分ごとにまた鳴ります",
+                    color = AlarmFaint, fontSize = 12.sp, textAlign = TextAlign.Center
+                )
+            } else {
+                Text("${session.interval}分ごとにまた鳴ります", color = AlarmFaint, fontSize = 12.sp)
+            }
+            if (!session.fallback) {
+                TextButton(onClick = actions.onFallback) {
+                    Text(com.wakesteps.Coach.ALARM_FALLBACK_BUTTON, color = AlarmMuted)
+                }
+            } else if (!hasCode) {
+                Text(com.wakesteps.Coach.ALARM_NO_CODE, color = AlarmFaint, fontSize = 12.sp, textAlign = TextAlign.Center)
+            }
+            HoldToRest(restLeft, actions.onRest)
         }
     }
 }
+
+/** 今日は休む。10秒押し続けると進みが満ちて、休みになる。 */
+@Composable
+private fun HoldToRest(left: Int, onRest: () -> Unit) {
+    if (left <= 0) {
+        Text(com.wakesteps.Coach.REST_USED_UP, color = AlarmFaint, fontSize = 12.sp)
+        return
+    }
+    var heldFrom by remember { androidx.compose.runtime.mutableLongStateOf(0L) }
+    var progress by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    LaunchedEffect(heldFrom) {
+        if (heldFrom == 0L) {
+            progress = 0f
+            return@LaunchedEffect
+        }
+        while (true) {
+            val held = android.os.SystemClock.elapsedRealtime() - heldFrom
+            progress = com.wakesteps.RestRules.progress(held)
+            if (held >= com.wakesteps.RestRules.HOLD_MS) {
+                onRest()
+                break
+            }
+            kotlinx.coroutines.delay(50)
+        }
+    }
+    Box(
+        Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp))
+            .border(1.dp, AlarmFaint, RoundedCornerShape(14.dp))
+            .semantics { contentDescription = "${com.wakesteps.Coach.REST_BUTTON}。10秒押し続けます" }
+            .holdGesture { heldFrom = it },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Box(Modifier.fillMaxWidth(progress).height(48.dp).background(Color(0x33FFFFFF)))
+        Text(com.wakesteps.Coach.REST_BUTTON, color = AlarmMuted, fontSize = 15.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+    }
+    Text(com.wakesteps.Coach.REST_HOLD, color = AlarmFaint, fontSize = 12.sp, textAlign = TextAlign.Center)
+    Text(com.wakesteps.Coach.restLeft(left), color = AlarmFaint, fontSize = 12.sp)
+}
+
+/** 押している間だけ [onHold] に押し始めの時刻を渡し、離したら 0 を渡す。 */
+private fun Modifier.holdGesture(onHold: (Long) -> Unit): Modifier =
+    this.pointerInput(Unit) {
+        detectTapGestures(onPress = {
+            onHold(android.os.SystemClock.elapsedRealtime())
+            try { awaitRelease() } finally { onHold(0L) }
+        })
+    }
 
 @Composable
 internal fun SleepinessCard(palette: Palette, onPick: (Int) -> Unit) {
@@ -453,12 +565,12 @@ fun RecoveryScreen(ui: HomeUi, outdoorMinutes: Int, onSleepiness: (Int) -> Unit)
 
 /** ⑦ Muse の提案。アプリを開いた時に下から出す。 */
 @Composable
-fun ProposalContent(proposal: WaitingProposal, onApprove: () -> Unit, onDecline: () -> Unit) {
+fun ProposalContent(proposal: WaitingProposal, shortSleep: Boolean, onApprove: () -> Unit, onDecline: () -> Unit) {
     val name = when (proposal.key) {
         SettingRule.WEEKDAY.key -> "平日の起床"
         SettingRule.WEEKEND.key -> "休日の起床"
         SettingRule.SLEEP.key -> "布団にいる時間（分）"
-        SettingRule.STEPS.key -> "起床の歩数"
+        "wake_steps" -> "起床の歩数（廃止）"
         SettingRule.OUTDOOR.key -> "外歩き（分）"
         SettingRule.REALARM.key -> "再通知（分）"
         else -> proposal.key
@@ -473,6 +585,10 @@ fun ProposalContent(proposal: WaitingProposal, onApprove: () -> Unit, onDecline:
             Text(proposal.newValue, color = NightPalette.highlight, fontSize = 34.sp, fontWeight = FontWeight.Bold)
         }
         Text(proposal.reason, color = Color(0xFFC9CFDD), fontSize = 14.sp)
+        // 起床を早める提案のそばに、睡眠の余裕についての一言を添える（止めはしない）。
+        if (shortSleep && (proposal.key == SettingRule.WEEKDAY.key || proposal.key == SettingRule.WEEKEND.key) &&
+            proposal.newValue < proposal.oldValue
+        ) Text(com.wakesteps.Coach.SHORT_SLEEP_CAUTION, color = Color(0xFFFFD27A), fontSize = 13.sp)
         Text("いつでも元に戻せます", color = Color(0xFFA9B1C4), fontSize = 12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(onClick = onDecline, modifier = Modifier.weight(1f).height(50.dp)) { Text("見送る", color = Color(0xFFC9CFDD)) }

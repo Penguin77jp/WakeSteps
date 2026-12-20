@@ -7,7 +7,8 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * 起床の歩数に達した後の判定。AlarmManager から5分おきに呼ばれる（60分を過ぎても同じ間隔）。
+ * 起床（玄関のコードを読んだか、歩数で終えた）の後の判定。AlarmManager から呼ばれる。
+ * 最初の起床から30分は1分おき、それ以降は5分おき（正午まで）。
  * - 外歩きの目標に達したら、60分以内なら成功、それ以降の正午までならリカバリー散歩として記録する。
  * - 起床から15分たったら、外へ促す通知を1日1回だけ出す（二度寝の確認中は出さない）。
  * - 画面が消えたまま直近10分の歩数が5歩未満なら二度寝を疑い、優しい確認を出す（[MorningFlow]）。外歩き達成か正午まで何度でも。
@@ -25,7 +26,10 @@ internal object OutdoorCheck {
         val deadline = phase.date.atTime(RECOVERY_DEADLINE).atZone(zone).toInstant()
         val windowEnd = phase.since.plus(Duration.ofMinutes(OUTDOOR_WINDOW_MIN))
         // 歩数の読み取りが時間切れになっても見守りが途切れないよう、次の確認を先に予約する。
-        if (now < deadline) schedule.scheduleOutdoorCheck(minOf(now.plus(Duration.ofMinutes(SleepWatch.CHECK_MIN)), deadline))
+        val strict = SleepWatch.strictNow(phase, now)
+        if (now < deadline) {
+            schedule.scheduleOutdoorCheck(minOf(now.plus(Duration.ofMinutes(SleepWatch.checkMin(strict))), deadline), strict)
+        }
         val client = healthClient(context)
         val perMinute = client?.stepsPerMinute(phase.since, minOf(now, deadline))
         if (perMinute == null) {
@@ -64,18 +68,18 @@ internal object OutdoorCheck {
         store.confirm?.let { if (now.toEpochMilli() > it.fireAt + 120_000L) MorningFlow.discard(context) }
         val confirming = store.confirm != null
         if (!confirming) {
-            // 起床の歩数に届いたあと（半覚醒）は10分、洗顔まで済んだ支度中は15分の窓で静止を見る。
+            // 起床が済んだあと（半覚醒）は10分、洗顔まで済んだ支度中は15分の窓で静止を見る。
             val stage = MorningRoutine.stage(true, MorningStep.FACE in store.checklist, false)
-            val window = MorningRoutine.windowMin(stage)
+            val window = SleepWatch.windowMin(strict, MorningRoutine.windowMin(stage))
             val steps = client?.stepsBetween(now.minus(Duration.ofMinutes(window)), now)
             val awake = context.getSystemService(PowerManager::class.java).isInteractive
-            val origin = SleepWatch.origin(phase.since, phase.lastWake)
-            if (SleepWatch.still(origin, now, window, steps, awake, store.awakeUntil)) {
+            val origin = SleepWatch.origin(phase.since, phase.lastWake, store.activityAt)
+            if (SleepWatch.still(origin, now, window, steps, awake, store.awakeUntil, strict)) {
                 MorningFlow.beginGentle(context, now)
                 return
             }
             // 布団でスマホ：音は鳴らさず、朝のTODOをもう一度出すだけ。
-            if (SleepWatch.phoneInBed(origin, now, window, steps, awake, store.awakeUntil)) MorningLauncher.tryShow(context, again = true)
+            if (SleepWatch.phoneInBed(origin, now, window, steps, awake, store.awakeUntil, strict)) MorningLauncher.tryShow(context, again = true)
         }
         if (!confirming && !phase.nudged && perMinute.size >= NUDGE_AFTER_MIN) {
             store.markOutdoor("nudged_date")
@@ -89,11 +93,46 @@ internal object OutdoorCheck {
         }
     }
 
-    /** 正午の確認。外歩きの判定中ならそれを締め、判定のなかった日はリカバリー散歩の有無だけを記録する。 */
+    /** 正午の見直し：起床時刻の自動調整、スマホの目標、二度寝の自己申告。 */
+    private fun noonReview(context: Context) {
+        PhoneUsage.backfill(context)
+        val repository = WakeRepository(context)
+        repository.noonReview()?.let { notifyCoach(context, ADVANCE_NOTIFICATION, Coach.advancedText(it)) }
+        val store = WakeStore(context)
+        val today = java.time.LocalDate.now()
+        val record = store.locked { store.records[today] }
+        if (store.sleptAskedDate != today.toString() && SelfReport.due(record, today, java.time.LocalDateTime.now())) {
+            store.sleptAskedDate = today.toString()
+            notifySleptAgain(context, today)
+        }
+    }
+
+    /**
+     * 正午の処理。先に朝の覚醒セッションを締め（鳴っているアラームや外歩きの判定を終え、リカバリー散歩を記録する）、
+     * そのあとで見直しを行う。どちらかが遅れても失敗しても、もう一方は必ず実行する。
+     */
     suspend fun noon(context: Context) {
+        try {
+            closeMorning(context)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("OutdoorCheck", "noon: closing the morning failed", e)
+        } finally {
+            // 時間切れで中断されたときも、ここは通常の（中断されない）処理として走る。
+            try {
+                noonReview(context)
+            } catch (e: Exception) {
+                android.util.Log.w("OutdoorCheck", "noon: review failed", e)
+            }
+        }
+    }
+
+    /** 外歩きの判定中ならそれを締め、判定のなかった日はリカバリー散歩の有無だけを記録する。 */
+    private suspend fun closeMorning(context: Context) {
         val store = WakeStore(context)
         if (store.locked { store.outdoorPhase } != null) return run(context)
-        // アラームが鳴っている途中（まだ起床の歩数に届いていない）でも、正午で朝の覚醒セッションは全部終える。
+        // アラームが鳴っている途中（まだ起床が済んでいない）でも、正午で朝の覚醒セッションは全部終える。
         if (store.session != null) {
             store.clearSession()
             val schedule = AlarmSchedule(context)

@@ -14,18 +14,17 @@ class RuleEngineTest {
     @Test fun absoluteBoundsAndWeekdayWeekendDifference() {
         assertNull(engine.validateSettings(settings.copy(
             time = LocalTime.of(5, 0), weekendTime = LocalTime.of(4, 0),
-            sleepWindow = 450, goal = 20, interval = 2, outdoorMin = 5
+            sleepWindow = 450, interval = 2, outdoorMin = 5
         )))
         assertNull(engine.validateSettings(settings.copy(
-            time = LocalTime.of(9, 0), weekendTime = LocalTime.of(10, 0),
-            sleepWindow = 540, goal = 100, interval = 10, outdoorMin = 30
+            time = LocalTime.of(11, 0), weekendTime = LocalTime.of(11, 0),
+            sleepWindow = 540, interval = 10, outdoorMin = 30
         )))
         listOf(
             settings.copy(time = LocalTime.of(4, 59)),
-            settings.copy(time = LocalTime.of(9, 1)),
+            settings.copy(time = LocalTime.of(11, 1)), settings.copy(time = LocalTime.of(10, 30), weekendTime = LocalTime.of(11, 1)),
             settings.copy(weekendTime = LocalTime.of(8, 1)),
             settings.copy(sleepWindow = 449), settings.copy(sleepWindow = 541),
-            settings.copy(goal = 19), settings.copy(goal = 101),
             settings.copy(outdoorMin = 4), settings.copy(outdoorMin = 31),
             settings.copy(interval = 1), settings.copy(interval = 11)
         ).forEach { assertNotNull(engine.validateSettings(it)) }
@@ -38,9 +37,20 @@ class RuleEngineTest {
         assertNull(engine.validateSettings(settings.copy(time = LocalTime.of(4, 0), weekendTime = LocalTime.of(4, 30)), manual = true))
         assertNull(engine.validateSettings(settings.copy(time = LocalTime.of(11, 0), weekendTime = LocalTime.of(11, 0)), manual = true))
         assertNotNull(engine.validateSettings(settings.copy(time = LocalTime.of(3, 59), weekendTime = LocalTime.of(4, 0)), manual = true))
-        assertNotNull(engine.validateSettings(settings.copy(time = LocalTime.of(10, 0), weekendTime = LocalTime.of(10, 0))))
+        assertNotNull(engine.validateSettings(settings.copy(time = LocalTime.of(11, 1), weekendTime = LocalTime.of(11, 1))))
         assertNotNull(engine.validateSettings(settings.copy(time = LocalTime.of(6, 0)), manual = true))
         assertEquals(LocalTime.of(7, 0), settings.copy(time = LocalTime.of(6, 0)).withWeekendFollowing().weekendTime)
+    }
+
+    @Test fun aiCanProposeUpToElevenAndWeekendFollowsTheCap() {
+        val late = settings.copy(time = LocalTime.of(11, 0), weekendTime = LocalTime.of(11, 0))
+        assertNull(engine.rejection(late, proposal("wake_weekday", "10:45"), emptyList(), now))
+        assertNull(engine.validateSettings(late))
+        assertEquals(LocalTime.of(11, 0), late.copy(weekendTime = LocalTime.of(11, 45)).withWeekendFollowing().weekendTime)
+        assertNotNull(engine.validateSettings(late.copy(weekendTime = LocalTime.of(11, 15)), manual = true))
+        assertEquals("05:00", SettingRule.WEEKDAY.min)
+        assertEquals("11:00", SettingRule.WEEKDAY.max)
+        assertTrue(SettingRule.entries.none { it.key == "wake_steps" })
     }
 
     @Test fun perChangeLimitsIncludeBoundaries() {
@@ -50,10 +60,6 @@ class RuleEngineTest {
         assertNotNull(rejection("wake_weekend", "07:46"))
         assertNull(rejection("sleep_window_min", "465"))
         assertNotNull(rejection("sleep_window_min", "464"))
-        assertNull(rejection("wake_steps", "60"))
-        assertNotNull(rejection("wake_steps", "61"))
-        assertNull(engine.rejection(settings.copy(goal = 61), proposal("wake_steps", "31"), emptyList(), now))
-        assertNotNull(engine.rejection(settings.copy(goal = 61), proposal("wake_steps", "30"), emptyList(), now))
         assertNull(rejection("outdoor_min", "15"))
         assertNotNull(rejection("outdoor_min", "16"))
         assertNull(rejection("outdoor_min", "5"))
@@ -64,8 +70,10 @@ class RuleEngineTest {
         assertEquals("未知の設定項目です。", rejection("unknown", "1"))
         assertEquals("設定値を読み取れません。", rejection("wake_weekday", "7:00"))
         assertEquals("設定値を読み取れません。", rejection("wake_weekday", "07:90"))
-        assertEquals("設定値を読み取れません。", rejection("wake_steps", "3.5"))
-        assertEquals("現在の設定値と同じです。", rejection("wake_steps", "30"))
+        assertEquals("設定値を読み取れません。", rejection("outdoor_min", "3.5"))
+        assertEquals("現在の設定値と同じです。", rejection("outdoor_min", "10"))
+        // 廃止した項目の古い提案は読めるが、新しくは通らない。
+        assertEquals("未知の設定項目です。", rejection("wake_steps", "30"))
     }
 
     @Test fun sevenDaysUseDecisionTimeAndIncludeManualChanges() {
@@ -74,7 +82,7 @@ class RuleEngineTest {
             proposer = "user", status = ProposalStatus.accepted,
             decidedAt = now.minus(Duration.ofDays(7)).plusMillis(1)
         )
-        val next = proposal("wake_steps", "40")
+        val next = proposal("outdoor_min", "15")
         assertNotNull(engine.rejection(settings, next, listOf(recent), now))
         assertNull(engine.rejection(settings, next, listOf(recent.copy(
             decidedAt = now.minus(Duration.ofDays(7))
@@ -85,14 +93,14 @@ class RuleEngineTest {
     }
 
     @Test fun reviewsInNumericIdOrderWithOnlyOneWaitingAndExpiresAfterThreeDays() {
-        val first = proposal("wake_steps", "40").copy(id = "2")
-        val invalid = proposal("wake_steps", "99").copy(id = "3")
+        val first = proposal("outdoor_min", "15").copy(id = "2")
+        val invalid = proposal("outdoor_min", "99").copy(id = "3")
         val later = proposal("realarm_min", "8").copy(id = "10")
         val reviewed = engine.review(settings, listOf(later, invalid, first), now)
         assertEquals(listOf("2", "3", "10"), reviewed.map { it.id })
         assertEquals(listOf(ProposalStatus.waiting_user, ProposalStatus.rejected_rule, ProposalStatus.pending),
             reviewed.map { it.status })
-        assertEquals("30", reviewed.first().oldValue)
+        assertEquals("10", reviewed.first().oldValue)
         assertFalse(engine.isExpired(reviewed.first(), now.plus(Duration.ofDays(3)).minusMillis(1)))
         val expired = engine.review(settings, reviewed, now.plus(Duration.ofDays(3)))
         assertEquals(listOf(ProposalStatus.expired, ProposalStatus.rejected_rule, ProposalStatus.waiting_user),

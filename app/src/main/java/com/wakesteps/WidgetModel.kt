@@ -107,8 +107,8 @@ internal object WidgetRules {
                 else -> "明日の朝"
             },
             nightTime = next?.let { clock(it.toLocalTime()) },
-            // 布団の目安は、既存の就寝の計算（起床 − 布団にいる時間）に合わせる。
-            bedtime = next?.let { clock(it.minusMinutes(settings.sleepWindow.toLong()).toLocalTime()) },
+            // 就寝の目安は、スマホを置く目標（起床 − 目標までの分数）。就寝リマインダーの30分後。
+            bedtime = next?.let { clock(it.minusMinutes(settings.phoneLead.toLong()).toLocalTime()) },
             streakText = if (streak > 0) "${streak}日連続" else null,
             nextSwitch = nextSwitch(now) { settings.wakeTime(it) }
         )

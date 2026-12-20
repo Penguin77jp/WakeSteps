@@ -11,17 +11,13 @@ import java.time.LocalTime
  * 声かけの文面と判断。文面は穏やかに統一し、AIには生成させない。
  * 夜は「早く寝なきゃ」と焦らせない（眠ろうと努力するほど眠れなくなるため）。
  */
-enum class BedtimeState { NORMAL, FAILED_TODAY, PROTECTED_TODAY, MILESTONE, PROPOSAL, PAUSE, SILENT }
+enum class BedtimeState { NORMAL, FAILED_TODAY, PROTECTED_TODAY, MILESTONE, PROPOSAL }
 
 object Coach {
     private val milestones = setOf(3, 7, 14, 21, 30, 50, 100, 150, 200, 365)
 
     /** [days] は古い順で最後が今日。今日の判定が終わった夜に呼ぶ。 */
-    fun bedtimeState(days: List<DayStatus>, streak: Int, hasProposal: Boolean, paused: Boolean): BedtimeState {
-        val lastThree = days.takeLast(3)
-        if (lastThree.size == 3 && lastThree.all { it == DayStatus.FAILURE }) {
-            return if (paused) BedtimeState.SILENT else BedtimeState.PAUSE
-        }
+    fun bedtimeState(days: List<DayStatus>, streak: Int, hasProposal: Boolean): BedtimeState {
         return when (days.lastOrNull()) {
             DayStatus.FAILURE -> BedtimeState.FAILED_TODAY
             DayStatus.PROTECTED -> BedtimeState.PROTECTED_TODAY
@@ -34,12 +30,9 @@ object Coach {
     }
 
     /** 同じ状況が続いても7日以内に同じ文面が重ならないよう、日付で回す。 */
-    fun bedtimeText(state: BedtimeState, date: LocalDate, wake: LocalTime, streak: Int): Pair<String, String>? {
+    fun bedtimeText(state: BedtimeState, date: LocalDate, wake: LocalTime, streak: Int): Pair<String, String> {
         val time = "%d:%02d".format(wake.hour, wake.minute)
         val options = when (state) {
-            BedtimeState.SILENT -> return null
-            BedtimeState.PAUSE -> return "しばらくお知らせをお休みします" to
-                "戻りたくなったら、いつでも朝のアラームから再開できます。"
             BedtimeState.NORMAL -> listOf(
                 "明日は $time" to "そろそろ画面を閉じて、ゆっくりしよう。",
                 "今日もおつかれさま" to "明日の $time に向けて、灯りを少し落としてみよう。",
@@ -101,8 +94,38 @@ object Coach {
         "外の光まで、あと少し" to "光を浴びると、体内時計が朝に切り替わります。",
         "ひと呼吸のあとに" to "立ち上がると、眠気が少しほどけます。"
     )
-    const val GENTLE_FACT = "3分動きがないとアラームが鳴ります"
+    fun gentleFact(minutes: Long) = "${minutes}分動きがないとアラームが鳴ります"
     const val GENTLE_BUTTON = "起きてる"
+    /** 起床から30分は「起きてる」では止まらない。歩くか、玄関のコードを読むと止まる。 */
+    const val GENTLE_SCAN_BUTTON = "玄関のコードを読む"
+    const val GENTLE_STRICT_HINT = "歩くか、玄関のコードを読むと止まります。"
+
+    /** 起床アラームの画面（コードが主、歩数は代わり）。 */
+    const val ALARM_SCAN_TITLE = "玄関のコードを読むと止まります"
+    const val ALARM_SCAN_HINT = "コードのところまで歩くと、体が起きてきます。"
+    const val ALARM_WRONG_CODE = "このコードではないようです。玄関のコードを映してみよう。"
+    const val ALARM_NO_CAMERA = "カメラを使えません。「コードを読めないとき」から続けられます。"
+    const val ALARM_ALLOW_CAMERA = "カメラを許可する"
+    const val ALARM_FALLBACK_BUTTON = "コードを読めないとき"
+    fun alarmFallbackHint(steps: Int) = "${steps}歩歩くと止まります。"
+    const val ALARM_NO_CODE = "玄関のコードは設定で登録できます。それまでは歩数で止まります。"
+    const val REST_BUTTON = "今日は休む"
+    const val REST_HOLD = "10秒押し続けると、今日は休みます。休む日も、体を整える一部です。"
+    fun restLeft(count: Int) = "今週あと${count}回"
+    const val REST_USED_UP = "今週の休みは使い終わりました"
+
+    /** 正午以降の自己申告。 */
+    const val SLEPT_TITLE = "今朝は、もう一度寝ましたか？"
+    const val SLEPT_BODY = "答えは記録にだけ使います。"
+    const val SLEPT_YES = "はい"
+    const val SLEPT_NO = "いいえ"
+
+    /** 起床時刻を自動で早めたときの通知。 */
+    fun advancedText(time: LocalTime): Pair<String, String> =
+        "明日の起床は ${"%d:%02d".format(time.hour, time.minute)}" to "最近の睡眠と起床が安定していたので、15分だけ早めました。設定で戻せます。"
+
+    /** 起床を早める変更のそばに添える、睡眠の余裕についての一言。 */
+    const val SHORT_SLEEP_CAUTION = "寝る前のスマホから起床までが7時間に届かない日が多めです。起床を早めると、さらに短くなります。"
 
     /** 朝の間、静かに出し続ける常駐通知。題は次の1手、本文は外歩きの進み。 */
     fun residentText(next: MorningStep, minutes: Int, target: Int) = stepTitle(next) to "外歩き $minutes / ${target}分"
@@ -140,8 +163,8 @@ object Coach {
     const val MORNING_HEADLINE = "外の光まで、あと少し"
 
     /** 予定時刻から30分を過ぎてもまだ起きていないときのアラーム通知の文面。 */
-    fun lateText(remaining: Int) =
-        "まだ間に合う" to "今起きれば、朝の光は浴びられる。あと $remaining 歩。"
+    fun lateText(remaining: Int?) =
+        "まだ間に合う" to if (remaining == null) "今起きれば、朝の光は浴びられる。" else "今起きれば、朝の光は浴びられる。あと $remaining 歩。"
 }
 
 private const val COACH_CHANNEL = "coach"
@@ -164,3 +187,28 @@ internal fun notifyCoach(context: Context, id: Int, text: Pair<String, String>) 
 
 internal const val BEDTIME_NOTIFICATION = 3
 internal const val COACH_NOTIFICATION = 4
+internal const val SLEPT_NOTIFICATION = 10
+internal const val ADVANCE_NOTIFICATION = 11
+
+/** 正午以降の自己申告。はい・いいえをこの通知から答えられる。 */
+/** [date] は尋ねている日。夜中を過ぎてから答えても、その日の記録に書くため、通知に持たせる。 */
+internal fun notifySleptAgain(context: Context, date: java.time.LocalDate) {
+    if (!canNotify(context)) return
+    val manager = context.getSystemService(NotificationManager::class.java)
+    manager.createNotificationChannel(NotificationChannel(COACH_CHANNEL, "声かけ", NotificationManager.IMPORTANCE_DEFAULT))
+    fun answer(label: String, action: String, code: Int) = Notification.Action.Builder(
+        null, label, android.app.PendingIntent.getBroadcast(
+            context, code, android.content.Intent(context, AlarmReceiver::class.java).setAction(action).putExtra(SLEPT_DATE, date.toString()),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    ).build()
+    manager.notify(SLEPT_NOTIFICATION, Notification.Builder(context, COACH_CHANNEL)
+        .setSmallIcon(R.drawable.ic_notification)
+        .setContentTitle(Coach.SLEPT_TITLE)
+        .setContentText(Coach.SLEPT_BODY)
+        .setContentIntent(openApp(context))
+        .addAction(answer(Coach.SLEPT_YES, ACTION_SLEPT_YES, 20))
+        .addAction(answer(Coach.SLEPT_NO, ACTION_SLEPT_NO, 21))
+        .setAutoCancel(true)
+        .build())
+}
