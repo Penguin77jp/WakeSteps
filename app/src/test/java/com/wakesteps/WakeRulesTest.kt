@@ -233,4 +233,16 @@ class WakeRulesTest {
         assertTrue(sent[0].has("created_at") && sent[0].has("old_value") && sent[0].has("proposer"))
         assertFalse(sent[1].has("created_at"))
     }
+
+    @Test fun fallbackWakeTimeIsWhenTheStepsWereWalkedNotWhenTheyArrived() {
+        val from = java.time.Instant.parse("2026-12-22T02:00:00Z")
+        val now = from.plusSeconds(39 * 60)
+        // 5〜7分目に歩いた歩数が、39分後にまとめて届いた。
+        val late = List(39) { if (it in 4..6) 80L else 0L }
+        assertEquals(from.plusSeconds(7 * 60), WakeMethod.fallbackReachedAt(from, late, now))
+        // 1分刻みで届いていない、読めないときは、気づいた時刻。
+        assertEquals(now, WakeMethod.fallbackReachedAt(from, List(39) { 5L }, now))
+        assertEquals(now, WakeMethod.fallbackReachedAt(from, null, now))
+        assertEquals(now, WakeMethod.fallbackReachedAt(from, emptyList(), now))
+    }
 }

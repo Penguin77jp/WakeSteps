@@ -94,6 +94,7 @@ import com.wakesteps.MorningStep
 import com.wakesteps.WakeRepository
 import com.wakesteps.WakeStore
 import com.wakesteps.WidgetUpdater
+import com.wakesteps.openDeadline
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.LocalTime
@@ -152,6 +153,9 @@ fun MorningTodo(onClose: () -> Unit, onEnd: () -> Unit) {
         remember(tick) { repository.dailyRecords().firstOrNull { it.date == LocalDate.now() }?.outdoorReachedAt != null }
     val done = if (reached) MorningStep.entries.toSet() else saved
     val nowTime = remember(tick) { LocalTime.now() }
+    val deadline = remember(tick) {
+        phase?.let { openDeadline(it.date, it.scheduled, java.time.ZoneId.systemDefault(), java.time.Instant.now()) }
+    }
     LaunchedEffect(phase == null) { if (phase == null) { if (reached) delay(1_200); onEnd() } }
     BackHandler(onBack = onClose)
 
@@ -178,14 +182,22 @@ fun MorningTodo(onClose: () -> Unit, onEnd: () -> Unit) {
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(clock(nowTime), color = Soft, fontSize = 12.sp)
-                Text(
-                    if (current == MorningStep.OUTSIDE && phase != null)
-                        "${clock(phase.since.atZone(java.time.ZoneId.systemDefault()).toLocalTime())} 起床"
-                    else "外歩き $minutes / ${target}分",
-                    color = Soft, fontSize = 12.sp
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(clock(nowTime), color = Soft, fontSize = 12.sp)
+                    Text(
+                        if (current == MorningStep.OUTSIDE && phase != null)
+                            "${clock(phase.since.atZone(java.time.ZoneId.systemDefault()).toLocalTime())} 起床"
+                        else "外歩き $minutes / ${target}分",
+                        color = Soft, fontSize = 12.sp
+                    )
+                }
+                deadline?.let {
+                    Text(
+                        Coach.deadlineText(it.atZone(java.time.ZoneId.systemDefault()).toLocalTime()),
+                        color = Soft, fontSize = 12.sp
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(Coach.GREETING, color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)

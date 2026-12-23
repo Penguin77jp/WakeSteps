@@ -4,15 +4,16 @@ import android.content.Context
 import android.os.PowerManager
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 
 /**
  * 起床（玄関のコードを読んだか、歩数で終えた）の後の判定。AlarmManager から呼ばれる。
  * 最初の起床から30分は1分おき、それ以降は5分おき（正午まで）。
- * - 外歩きの目標に達したら、60分以内なら成功、それ以降の正午までならリカバリー散歩として記録する。
+ * - 外歩きの目標に達したら、予定時刻から90分以内なら成功、それ以降の正午までならリカバリー散歩として記録する。
  * - 起床から15分たったら、外へ促す通知を1日1回だけ出す（二度寝の確認中は出さない）。
  * - 画面が消えたまま直近10分の歩数が5歩未満なら二度寝を疑い、優しい確認を出す（[MorningFlow]）。外歩き達成か正午まで何度でも。
- * - 60分を過ぎたら「正午までなら取り返せる」と1日1回伝え、正午で打ち切る。
+ * - 予定時刻から90分を過ぎたら「正午までなら取り返せる」と1日1回伝え、正午で打ち切る。
  */
 internal object OutdoorCheck {
     private const val NUDGE_AFTER_MIN = 15
@@ -24,14 +25,14 @@ internal object OutdoorCheck {
         val zone = ZoneId.systemDefault()
         val now = Instant.now()
         val deadline = phase.date.atTime(RECOVERY_DEADLINE).atZone(zone).toInstant()
-        val windowEnd = phase.since.plus(Duration.ofMinutes(OUTDOOR_WINDOW_MIN))
+        val windowEnd = successDeadline(phase.scheduled)
         // 歩数の読み取りが時間切れになっても見守りが途切れないよう、次の確認を先に予約する。
         val strict = SleepWatch.strictNow(phase, now)
         if (now < deadline) {
             schedule.scheduleOutdoorCheck(minOf(now.plus(Duration.ofMinutes(SleepWatch.checkMin(strict))), deadline), strict)
         }
         val client = healthClient(context)
-        val perMinute = client?.stepsPerMinute(phase.since, minOf(now, deadline))
+        val perMinute = client?.stepsPerMinute(phase.countFrom, minOf(now, deadline))
         if (perMinute == null) {
             if (now >= deadline) {
                 store.finishOutdoor(phase.date, null, 0, false)
@@ -40,18 +41,14 @@ internal object OutdoorCheck {
             return
         }
 
-        val minutes = OutdoorWalk.minutes(perMinute)
+        val result = judgeOutdoor(phase.scheduled, phase.countFrom, perMinute, phase.target)
+        val minutes = result.minutes
         store.saveOutdoorMinutes(phase.date, minutes)
         store.walkingUntil = if (OutdoorWalk.recentlyWalking(perMinute)) now.plus(Duration.ofMinutes(SleepWatch.CHECK_MIN + 1)) else null
-        OutdoorWalk.reachedIndex(perMinute, phase.target)?.let { index ->
-            val reachedAt = phase.since.plus(Duration.ofMinutes(index + 1L))
-            val success = isSuccessfulDay(phase.scheduled, phase.since, reachedAt)
-            store.finishOutdoor(phase.date, reachedAt, minutes, success)
+        if (result.reachedAt != null) {
+            val saved = store.finishOutdoor(phase.date, result.reachedAt, minutes, result.success)
             MorningFlow.end(context)
-            val repository = WakeRepository(context)
-            val yesterday = repository.lastSevenDays()[phase.date.minusDays(1)]
-            val comeback = yesterday == DayStatus.FAILURE || yesterday == DayStatus.PROTECTED
-            notifyCoach(context, COACH_NOTIFICATION, Coach.outdoorText(success, comeback, repository.streak))
+            if (saved) notifyWalk(context, phase.date, result.success)
             WakeSync.request(context)
             return
         }
@@ -81,16 +78,24 @@ internal object OutdoorCheck {
             // 布団でスマホ：音は鳴らさず、朝のTODOをもう一度出すだけ。
             if (SleepWatch.phoneInBed(origin, now, window, steps, awake, store.awakeUntil, strict)) MorningLauncher.tryShow(context, again = true)
         }
-        if (!confirming && !phase.nudged && perMinute.size >= NUDGE_AFTER_MIN) {
+        if (!confirming && !phase.nudged && Duration.between(phase.since, now).toMinutes() >= NUDGE_AFTER_MIN) {
             store.markOutdoor("nudged_date")
             notifyCoach(context, COACH_NOTIFICATION, Coach.nudgeText(phase.target))
         }
-        if (now >= windowEnd && !phase.missNotified) {
+        if (now > windowEnd && !phase.missNotified) {
             store.markOutdoor("miss_notified_date")
             val repository = WakeRepository(context)
             notifyCoach(context, COACH_NOTIFICATION,
                 Coach.missedText(repository.streak, repository.remainingProtections, phase.target))
         }
+    }
+
+    /** 外を歩けたときの声かけ。 */
+    private fun notifyWalk(context: Context, date: LocalDate, success: Boolean) {
+        val repository = WakeRepository(context)
+        val yesterday = repository.lastSevenDays()[date.minusDays(1)]
+        val comeback = yesterday == DayStatus.FAILURE || yesterday == DayStatus.PROTECTED
+        notifyCoach(context, COACH_NOTIFICATION, Coach.outdoorText(success, comeback, repository.streak, repository.protects(date)))
     }
 
     /** 正午の見直し：起床時刻の自動調整、スマホの目標、二度寝の自己申告。 */
@@ -128,7 +133,10 @@ internal object OutdoorCheck {
         }
     }
 
-    /** 外歩きの判定中ならそれを締め、判定のなかった日はリカバリー散歩の有無だけを記録する。 */
+    /**
+     * 外歩きの判定中ならそれを締める。判定がなくてもアラームが鳴った日は、起床が済んでいなくても同じ条件で判定する。
+     * 鳴らなかった日はリカバリー散歩の有無だけを記録し、休みの日は何も書かない。
+     */
     private suspend fun closeMorning(context: Context) {
         val store = WakeStore(context)
         if (store.locked { store.outdoorPhase } != null) return run(context)
@@ -146,15 +154,20 @@ internal object OutdoorCheck {
         val zone = ZoneId.systemDefault()
         val today = Instant.now().atZone(zone).toLocalDate()
         val record = store.locked { store.records[today] }
-        if (record?.success == true || record?.recoveryWalk != null) return
+        if (record?.wakeMethod == WakeMethod.REST || record?.success == true || record?.recoveryWalk != null) return
         val wake = record?.scheduledWake ?: settings.wakeTime(today)
-        val start = today.atTime(wake).atZone(zone).toInstant()
+        val scheduled = today.atTime(wake).atZone(zone).toInstant()
+        val alarmStartedAt = record?.alarmStartedAt
+        val start = alarmStartedAt ?: scheduled
         val end = today.atTime(RECOVERY_DEADLINE).atZone(zone).toInstant()
         val perMinute = healthClient(context)?.stepsPerMinute(start, end) ?: return
-        val recovered = OutdoorWalk.reachedIndex(perMinute, settings.outdoorMin) != null
-        store.recordRecovery(today, wake, OutdoorWalk.minutes(perMinute), recovered)
-        if (recovered) {
-            notifyCoach(context, COACH_NOTIFICATION, Coach.outdoorText(false, false, WakeRepository(context).streak))
+        val result = judgeOutdoor(scheduled, start, perMinute, settings.outdoorMin)
+        if (alarmStartedAt != null) {
+            val saved = store.finishOutdoor(today, result.reachedAt, result.minutes, result.success)
+            if (saved && result.reachedAt != null) notifyWalk(context, today, result.success)
+        } else {
+            store.recordRecovery(today, wake, result.minutes, result.reachedAt != null)
+            if (result.reachedAt != null) notifyWalk(context, today, false)
         }
         WakeSync.request(context)
     }

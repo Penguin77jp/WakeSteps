@@ -30,6 +30,20 @@ internal object WakeMethod {
 
     /** 登録したコードがなければ、最初から歩数で終わる。 */
     fun startsInFallback(entranceHash: String?): Boolean = entranceHash == null
+
+    /**
+     * 代わりの歩数に実際に達した時刻。歩数は遅れて届くことがあるので、アプリが気づいた [now] ではなく、
+     * [from]（数え始め）から1分刻みの歩数 [perMinute] の累計が [FALLBACK_STEPS] に届いた分の終わりを使う。
+     * 1分刻みの歩数が読めない、またはまだ終わっていない分で届いたときは [now]。
+     */
+    fun fallbackReachedAt(from: Instant, perMinute: List<Long>?, now: Instant): Instant {
+        var total = 0L
+        perMinute.orEmpty().forEachIndexed { index, steps ->
+            total += steps
+            if (total >= FALLBACK_STEPS) return minOf(from.plus(Duration.ofMinutes(index + 1L)), now)
+        }
+        return now
+    }
 }
 
 /** 今日は休む。長押し10秒、週2回まで（月曜始まり）。 */

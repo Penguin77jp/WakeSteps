@@ -55,6 +55,16 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
     /** 当月にあと何回、失敗日を保護できるか。 */
     val remainingProtections: Int get() = streakSnapshot().remainingProtections
 
+    /** リカバリー散歩をした [date] の連続が保護されるか。今日の判定が締まる前（正午まで）は、保護の残りから見込む。 */
+    fun protects(date: LocalDate): Boolean {
+        val snapshot = streakSnapshot()
+        return when (snapshot.days[date]?.status) {
+            DayStatus.PROTECTED -> true
+            DayStatus.FUTURE -> snapshot.streak > 0 && snapshot.remainingProtections > 0
+            else -> false
+        }
+    }
+
     /** 今日を含む直近7日の日付と状態。成功していない今日は正午まで FUTURE。 */
     fun lastSevenDays(): Map<LocalDate, DayStatus> {
         val today = now().toLocalDate()

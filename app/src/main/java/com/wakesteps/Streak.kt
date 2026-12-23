@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
+import java.time.ZoneId
 
 enum class DayStatus { SUCCESS, PROTECTED, FAILURE, REST, FUTURE }
 
@@ -43,16 +44,55 @@ data class DayRecord(
 data class StreakDay(val status: DayStatus, val streak: Int)
 data class StreakResult(val streak: Int, val remainingProtections: Int, val days: Map<LocalDate, StreakDay>)
 
+/** 起床の自動調整で「安定して起きている」とみなすか。達成の条件ではない（達成は [isSuccessfulDay]）。 */
 internal fun reachedInTime(scheduled: Instant, reached: Instant): Boolean =
-    reached >= scheduled && reached <= scheduled.plus(Duration.ofMinutes(30))
+    reached >= scheduled && reached <= scheduled.plus(Duration.ofMinutes(STEADY_WAKE_MIN))
 
-/** 成功日：予定時刻から30分以内に起床を済ませ、そこから60分以内に外歩きの目標を満たした。 */
-internal fun isSuccessfulDay(scheduled: Instant, wokeAt: Instant, outdoorAt: Instant?): Boolean =
-    reachedInTime(scheduled, wokeAt) && outdoorAt != null &&
-        outdoorAt >= wokeAt && outdoorAt <= wokeAt.plus(Duration.ofMinutes(OUTDOOR_WINDOW_MIN))
+/** 成功日：予定時刻から [SUCCESS_WINDOW_MIN] 分以内に、外歩きの目標を満たした。起床の時刻は問わない。 */
+internal fun isSuccessfulDay(scheduled: Instant, outdoorAt: Instant?): Boolean =
+    outdoorAt != null && outdoorAt >= scheduled && outdoorAt <= successDeadline(scheduled)
 
-internal const val OUTDOOR_WINDOW_MIN = 60L
+/** 外歩きの判定の結果。[reachedAt] は目標の分数に達した時刻（未達は null）。 */
+internal data class OutdoorResult(val reachedAt: Instant?, val minutes: Int, val success: Boolean)
+
+/** [countFrom]（アラームの開始）から1分刻みの歩数 [perMinute] を数えて判定する。起床の時刻は使わない。 */
+internal fun judgeOutdoor(scheduled: Instant, countFrom: Instant, perMinute: List<Long>, target: Int): OutdoorResult {
+    val reachedAt = OutdoorWalk.reachedIndex(perMinute, target)?.let { countFrom.plus(Duration.ofMinutes(it + 1L)) }
+    return OutdoorResult(reachedAt, OutdoorWalk.minutes(perMinute), isSuccessfulDay(scheduled, reachedAt))
+}
+
+/** 達成の締め切り（この時刻ちょうどまで達成）。正午の締めは [RECOVERY_DEADLINE] が別に持つ。 */
+internal fun successDeadline(scheduled: Instant): Instant = scheduled.plus(Duration.ofMinutes(SUCCESS_WINDOW_MIN))
+
+/** 達成の締め切りを過ぎたか。起床が済んでいないときの文面を切り替える。 */
+internal fun pastSuccessDeadline(date: LocalDate, scheduledWake: LocalTime, zone: ZoneId, now: Instant): Boolean =
+    now > successDeadline(date.atTime(scheduledWake).atZone(zone).toInstant())
+
+/** 画面に見せる締め切り。正午より後なら正午。過ぎていれば null。 */
+internal fun openDeadline(date: LocalDate, scheduled: Instant, zone: ZoneId, now: Instant): Instant? =
+    minOf(successDeadline(scheduled), date.atTime(RECOVERY_DEADLINE).atZone(zone).toInstant()).takeIf { now <= it }
+
+/** 達成になる外歩きの締め切り（予定時刻からの分数）。 */
+internal const val SUCCESS_WINDOW_MIN = 90L
+/** 起床の自動調整で、安定して起きているとみなす幅（予定時刻からの分数）。 */
+internal const val STEADY_WAKE_MIN = 30L
 internal val RECOVERY_DEADLINE: LocalTime = LocalTime.NOON
+
+/** 達成にならなかった理由。 */
+internal enum class MissReason { SHORT_WALK, LATE_WALK }
+
+/**
+ * その日が達成にならなかった理由。朝の判定が締まった日（リカバリー散歩の有無が決まった日）だけ返す。
+ * 達成した日、休みの日、アラームが鳴らなかった日、まだ判定中の日は null。
+ */
+internal fun missReason(record: DayRecord, zone: ZoneId): MissReason? {
+    if (record.source != "app" || record.success == true || record.wakeMethod == WakeMethod.REST) return null
+    if (record.alarmStartedAt == null || record.recoveryWalk == null) return null
+    val scheduled = record.scheduledWake?.let { record.date.atTime(it).atZone(zone).toInstant() }
+    val outdoor = record.outdoorReachedAt
+    if (scheduled != null && outdoor != null && outdoor > successDeadline(scheduled)) return MissReason.LATE_WALK
+    return MissReason.SHORT_WALK.takeIf { !record.recoveryWalk }
+}
 
 /**
  * 1分ごとの歩数から「外を歩いた」分数を数える。

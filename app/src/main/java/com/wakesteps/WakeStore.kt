@@ -35,12 +35,14 @@ data class OutdoorPhase(
     val since: Instant,
     val scheduled: Instant,
     val target: Int,
-    /** 直近の起床セッションが終わった時刻。二度寝で鳴らし直すと since は最初の起床に戻るので、厳しく見る30分と監視の起点にはこちらを使う。成功日と外歩きの60分は since。 */
+    /** 直近の起床セッションが終わった時刻。二度寝で鳴らし直すと since は最初の起床に戻るので、厳しく見る30分と監視の起点にはこちらを使う。外歩きの歩数は [countFrom] から数える。 */
     val lastWake: Instant,
     val nudged: Boolean,
     val missNotified: Boolean,
     /** 最後に数えた外歩きの分数（同じ日なら二度寝で鳴らし直しても残す）。 */
-    val minutes: Int
+    val minutes: Int,
+    /** 外歩きの歩数を数え始める時刻（最初のアラームの開始）。起床の記録より前の歩行も数える。 */
+    val countFrom: Instant = since
 )
 
 /** 二度寝の優しい確認の保留状態。[fireAt] に無反応なら二度寝と確定する。 */
@@ -103,7 +105,8 @@ class WakeStore(context: Context) {
                 nudged = preferences.getString("nudged_date", null) == date.toString(),
                 missNotified = preferences.getString("miss_notified_date", null) == date.toString(),
                 minutes = if (preferences.getString("outdoor_minutes_date", null) == date.toString())
-                    preferences.getInt("outdoor_minutes", 0) else 0
+                    preferences.getInt("outdoor_minutes", 0) else 0,
+                countFrom = Instant.ofEpochMilli(preferences.getLong("outdoor_count_from", preferences.getLong("outdoor_since", 0)))
             )
         }
 
@@ -317,12 +320,16 @@ class WakeStore(context: Context) {
         true
     }
 
-    fun end(expectedId: Long, reachedAt: Instant, method: String): Boolean = locked {
+    /**
+     * 起床セッションを終える。[reachedAt] は起床の時刻、[guardSince] は二度寝の見守りの起点。
+     * 歩数が遅れて届いたときは [reachedAt] が過去になるので、見守りは終わったと分かった時刻から始める。
+     */
+    fun end(expectedId: Long, reachedAt: Instant, method: String, guardSince: Instant = reachedAt): Boolean = locked {
         val active = session?.takeIf { it.id == expectedId } ?: return@locked false
         val log = records.toMutableMap()
         val record = log[active.date] ?: active.toRecord()
         val started = record.alarmStartedAt ?: Instant.ofEpochMilli(active.startedAt)
-        // 二度寝チェックで鳴らし直した回は、最初に起きた時刻のまま判定する（外歩きの60分もそこから数える）。
+        // 二度寝チェックで鳴らし直した回は、最初に起きた時刻のまま判定する（外歩きの歩数は、最初のアラームの開始から数える）。
         val firstWake = record.goalReachedAt
         val wokeAt = firstWake ?: reachedAt
         log[active.date] = record.copy(
@@ -336,9 +343,10 @@ class WakeStore(context: Context) {
             .putBoolean("ringing", false).putBoolean("completed", true)
             .putString("outdoor_date", active.date.toString())
             .putLong("outdoor_since", wokeAt.toEpochMilli())
+            .putLong("outdoor_count_from", started.toEpochMilli())
             .putLong("outdoor_scheduled", scheduled.toEpochMilli())
             .putInt("outdoor_target", settings.outdoorMin)
-            .putLong("outdoor_guard_since", reachedAt.toEpochMilli())
+            .putLong("outdoor_guard_since", guardSince.toEpochMilli())
             .putRecords(log.values).persist()
         true
     }
@@ -409,16 +417,21 @@ class WakeStore(context: Context) {
         preferences.edit().putString(flag, date.toString()).persist()
     }
 
-    /** 外歩きの判定を終える。[reachedAt] が null なら未達。成功でない到達はリカバリー散歩として記録する。 */
-    internal fun finishOutdoor(date: LocalDate, reachedAt: Instant?, minutes: Int, success: Boolean) = locked {
+    /**
+     * 外歩きの判定を終える。[reachedAt] が null なら未達。成功でない到達はリカバリー散歩として記録する。
+     * 休みにした日は書き換えない。記録を書いたときだけ true。
+     */
+    internal fun finishOutdoor(date: LocalDate, reachedAt: Instant?, minutes: Int, success: Boolean): Boolean = locked {
         val log = records.toMutableMap()
-        log[date]?.let { record ->
+        val record = log[date]?.takeIf { it.wakeMethod != WakeMethod.REST }
+        if (record != null) {
             log[date] = record.copy(
                 outdoorReachedAt = reachedAt, outdoorMinutes = minutes, success = success,
                 recoveryWalk = if (success) null else reachedAt != null
             )
         }
         preferences.edit().clearOutdoor().clearConfirm().clearChecklist().remove("awake_until").putRecords(log.values).persist()
+        record != null
     }
 
     /** 外歩きの判定がなかった日（アラームが鳴らなかった、正午まで起きなかった等）のリカバリー散歩を記録する。 */
@@ -460,6 +473,7 @@ class WakeStore(context: Context) {
 
     private fun SharedPreferences.Editor.clearOutdoor() = remove("outdoor_date").remove("outdoor_since")
         .remove("outdoor_scheduled").remove("outdoor_target").remove("outdoor_guard_since")
+        .remove("outdoor_count_from")
 
     internal fun clearSession() {
         preferences.edit().clearOutdoor().clearConfirm().clearChecklist().remove("awake_until")

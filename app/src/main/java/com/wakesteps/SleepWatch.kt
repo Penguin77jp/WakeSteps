@@ -25,7 +25,7 @@ internal object SleepWatch {
 
     /**
      * 厳しく見る期間かどうか。数え始めは最初の起床ではなく、直近の起床（[OutdoorPhase.lastWake]）。
-     * 二度寝で鳴らし直して起きたあとは、そこからまた30分見る。成功日と外歩きの60分は、これとは別に最初の起床から数える。
+     * 二度寝で鳴らし直して起きたあとは、そこからまた30分見る。成功日の締め切りは予定時刻から、外歩きの歩数は最初のアラームの開始から数える。
      * 外歩きの判定がまだなければ（起床の直後）、厳しく見る側に倒す。
      */
     fun strictNow(phase: OutdoorPhase?, now: Instant): Boolean = phase == null || strict(phase.lastWake, now)

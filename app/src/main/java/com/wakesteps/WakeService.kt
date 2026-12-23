@@ -104,7 +104,8 @@ class WakeService : Service() {
         }
 
         if (session.fallback && session.steps >= session.goal) {
-            finishWake(session.id, WakeMethod.FALLBACK)
+            val done = session
+            tracking = scope.launch { finishFallback(done) }
             return START_NOT_STICKY
         }
         if (!session.ringing) {
@@ -135,7 +136,7 @@ class WakeService : Service() {
                 val steps = (count?.coerceAtLeast(active.steps.toLong()) ?: active.steps.toLong())
                     .coerceAtMost(if (active.fallback) active.goal.toLong() else 100_000L).toInt()
                 if (active.fallback && steps >= active.goal) {
-                    finishWake(id, WakeMethod.FALLBACK)
+                    finishFallback(active)
                     break
                 }
                 if (steps != active.steps) store.count(steps)
@@ -158,15 +159,27 @@ class WakeService : Service() {
         }
     }
 
-    private fun finishWake(id: Long, method: String, reachedAt: java.time.Instant = java.time.Instant.now()) {
-        if (!store.end(id, reachedAt, method)) return
+    /** 代わりの歩数で終える。起床の時刻は、アプリが気づいた時刻ではなく、実際に歩数に達した時刻にする。 */
+    private suspend fun finishFallback(session: WakeSession) {
+        val from = java.time.Instant.ofEpochMilli(session.fallbackAt)
+        val now = java.time.Instant.now()
+        val perMinute = withTimeoutOrNull(2_500) {
+            (client ?: healthClient(this@WakeService)?.also { client = it })?.stepsPerMinute(from, now)
+        }
+        finishWake(session.id, WakeMethod.FALLBACK, WakeMethod.fallbackReachedAt(from, perMinute, now), guardSince = now)
+    }
+
+    private fun finishWake(
+        id: Long, method: String, reachedAt: java.time.Instant, guardSince: java.time.Instant = reachedAt
+    ) {
+        if (!store.end(id, reachedAt, method, guardSince)) return
         WakeSync.request(this)
         val schedule = AlarmSchedule(this)
         schedule.cancelReminder()
         // 起床が済んだ直後なので、直近の起床から30分は厳しく見る。
-        val strict = SleepWatch.strictNow(store.outdoorPhase, reachedAt)
+        val strict = SleepWatch.strictNow(store.outdoorPhase, guardSince)
         schedule.scheduleOutdoorCheck(
-            reachedAt.plus(java.time.Duration.ofMinutes(SleepWatch.checkMin(strict))), strict
+            guardSince.plus(java.time.Duration.ofMinutes(SleepWatch.checkMin(strict))), strict
         )
         MorningService.sync(this)
         WidgetUpdater.update(this)
@@ -324,8 +337,9 @@ class WakeService : Service() {
 
     private fun trackingNotification(session: WakeSession, canRead: Boolean = true): Notification {
         val remaining = session.goal - session.steps
-        val late = System.currentTimeMillis() > session.date.atTime(session.scheduledWake)
-            .atZone(java.time.ZoneId.systemDefault()).plusMinutes(30).toInstant().toEpochMilli()
+        val late = pastSuccessDeadline(
+            session.date, session.scheduledWake, java.time.ZoneId.systemDefault(), java.time.Instant.now()
+        )
         val lateHint = Coach.lateText(if (session.fallback) remaining else null)
         val title = when {
             late -> lateHint.first

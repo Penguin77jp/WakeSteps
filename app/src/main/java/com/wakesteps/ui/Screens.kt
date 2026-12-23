@@ -144,7 +144,8 @@ fun HomeScreen(
 ) {
     val palette = LocalPalette.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val fits = maxHeight >= 640.dp && LocalDensity.current.fontScale <= 1.3f
+        // 理由のカードは行数が増えるので、1画面に押し込まずスクロールにする（連続日数の文字がつぶれるため）。
+        val fits = maxHeight >= 640.dp && LocalDensity.current.fontScale <= 1.3f && missedToday(ui) == null
         ScreenBox(palette, scroll = !fits) {
             TopBar(ui, palette)
             if (fits) {
@@ -196,6 +197,8 @@ private fun HomeCards(
         } else if (day && ui.today?.success == true) {
             TodayCard(ui, palette)
         } else {
+            val missed = missedToday(ui)
+            if (missed != null) MissedCard(ui, missed, palette)
             NextWakeCard(ui, palette)
         }
         WeekRow(ui.week, palette)
@@ -277,13 +280,31 @@ private fun TodayCard(ui: HomeUi, palette: Palette) {
             }
             Column {
                 Text("今朝は達成！", color = palette.text, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                val woke = record.goalReachedAt?.atZone(ui.now.zone)?.let(::clock) ?: "—"
+                // アラームを終えないまま外を歩いた日は、起床の記録がない。
+                val woke = record.goalReachedAt?.atZone(ui.now.zone)?.let { "${clock(it)} 起床 · " }.orEmpty()
                 Text(
-                    "$woke 起床 · 外歩き ${record.outdoorMinutes ?: 0}分" + (record.sleepiness?.let { " · 眠気 $it" } ?: "") +
+                    "${woke}外歩き ${record.outdoorMinutes ?: 0}分" + (record.sleepiness?.let { " · 眠気 $it" } ?: "") +
                         (record.phoneLastUse?.let { "\n昨夜のスマホ ${clock(it.atZone(ui.now.zone))} まで" } ?: ""),
                     color = palette.muted, fontSize = 13.sp
                 )
             }
+        }
+    }
+}
+
+/** 今朝が達成にならなかった理由。昼の間だけ出す（夜は明日に向けた表示にする）。 */
+private fun missedToday(ui: HomeUi): com.wakesteps.MissReason? =
+    if (!ui.settings.enabled || !isDaytime(ui)) null
+    else ui.today?.let { com.wakesteps.missReason(it, ui.now.zone) }
+
+/** 達成にならなかった朝の記録と理由。 */
+@Composable
+private fun MissedCard(ui: HomeUi, reason: com.wakesteps.MissReason, palette: Palette) {
+    val record = ui.today ?: return
+    Panel(palette, Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(com.wakesteps.Coach.missTitle(record), color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            Text(com.wakesteps.Coach.missText(reason, record, ui.settings.outdoorMin, ui.now.zone), color = palette.muted, fontSize = 13.sp)
         }
     }
 }
@@ -333,16 +354,16 @@ fun AlarmContent(session: WakeSession, late: Boolean, restLeft: Int, hasCode: Bo
                         Text("歩", color = AlarmMuted, fontSize = 16.sp)
                     }
                 }
-                Text(if (late) "まだ間に合う" else "歩けば止まる", color = AlarmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(if (late) com.wakesteps.Coach.LATE_TITLE else "歩けば止まる", color = AlarmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    if (late) "今起きれば、朝の光は浴びられる" else com.wakesteps.Coach.alarmFallbackHint(session.goal),
-                    color = AlarmMuted, fontSize = 14.sp
+                    if (late) com.wakesteps.Coach.LATE_BODY else com.wakesteps.Coach.alarmFallbackHint(session.goal),
+                    color = AlarmMuted, fontSize = 14.sp, textAlign = TextAlign.Center
                 )
             } else {
-                Text(if (late) "まだ間に合う" else com.wakesteps.Coach.ALARM_SCAN_TITLE, color = AlarmText, fontSize = 20.sp,
+                Text(if (late) com.wakesteps.Coach.LATE_TITLE else com.wakesteps.Coach.ALARM_SCAN_TITLE, color = AlarmText, fontSize = 20.sp,
                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Text(
-                    if (late) "今起きれば、朝の光は浴びられる" else com.wakesteps.Coach.ALARM_SCAN_HINT,
+                    if (late) com.wakesteps.Coach.LATE_BODY else com.wakesteps.Coach.ALARM_SCAN_HINT,
                     color = AlarmMuted, fontSize = 14.sp, textAlign = TextAlign.Center
                 )
                 // カメラは本人が押すまで開かない。鳴らし直し・音を止めたときは閉じた状態に戻る。
@@ -532,7 +553,8 @@ fun RecoveryScreen(ui: HomeUi, outdoorMinutes: Int, onSleepiness: (Int) -> Unit)
     val canProtect = ui.streak > 0 && ui.protections > 0
     ScreenBox(palette) {
         Spacer(Modifier.height(24.dp))
-        Text("まだ間に合う", color = palette.text, fontSize = 36.sp, fontWeight = FontWeight.Bold)
+        Text(if (canProtect) "まだ間に合う" else com.wakesteps.Coach.LATE_TITLE, color = palette.text,
+            fontSize = if (canProtect) 36.sp else 28.sp, fontWeight = FontWeight.Bold)
         Text(
             if (canProtect) "正午までに外を${target}分歩けば、連続${ui.streak}日はつながります。"
             else "正午までに外を${target}分歩くと、体内時計が整います。",

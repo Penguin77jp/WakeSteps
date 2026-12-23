@@ -1,5 +1,5 @@
-guide_version: 3
-updated: 2026-12-20
+guide_version: 4
+updated: 2026-12-24
 
 # WakeSteps：Muse 向けの指示書
 
@@ -42,13 +42,13 @@ updated: 2026-12-20
 | `date` | 日付（yyyy-MM-dd） |
 | `phone_last_use` | 前の夜に最後にスマホを操作した時刻。空は記録なし |
 | `scheduled_wake` | その日の予定の起床時刻 |
-| `goal_reached_at` | 起きた時刻（コードを読んだ、または歩数で終えた時刻） |
+| `goal_reached_at` | 起きた時刻（コードを読んだ時刻、または代わりの歩数に実際に達した時刻） |
 | `ring_count` | アラームが鳴った回数 |
 | `wake_method` | `qr`（コード）、`fallback`（コードを読めず歩数）、`rest`（今日は休む）、`steps`（過去の記録で、歩数で終えたもの） |
 | `second_sleep_alarms` | 起きたあとに動きが止まり、鳴らし直した回数 |
 | `slept_again` | 私の自己申告：もう一度寝たか（true / false、空は未回答） |
 | `outdoor_minutes` | 朝に外を歩いた分数 |
-| `success` | 成功日か（予定の30分以内に起き、60分以内に外歩きを満たした日）。休んだ日は空 |
+| `success` | 成功日か（予定の起床時刻から90分以内に、外歩きを歩き終えた日。起きた時刻は条件に含めない。正午を超える分は数えない）。休んだ日は空 |
 | `recovery_walk` | 成功しなかった日に、正午までに外を歩けたか |
 | `streak` | 連続日数 |
 | `sleepiness` | 起床後の眠気。1 すっきり〜5 とても眠い |

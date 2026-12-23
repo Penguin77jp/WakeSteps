@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.content.Context
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 
 /**
  * 声かけの文面と判断。文面は穏やかに統一し、AIには生成させない。
@@ -69,18 +70,35 @@ object Coach {
     fun nudgeText(outdoorMin: Int) =
         "外の光を浴びに行こう" to "外を $outdoorMin 分歩くと、体内時計がリセットされます。"
 
-    fun outdoorText(success: Boolean, comeback: Boolean, streak: Int): Pair<String, String> = when {
+    /** [protectedDay] は、成功しなかった日に、散歩で連続が保護されるか。 */
+    fun outdoorText(success: Boolean, comeback: Boolean, streak: Int, protectedDay: Boolean): Pair<String, String> = when {
         success && comeback -> "取り戻した！" to "昨日の分まで、今日の光でリセット。連続 $streak 日。"
         success -> "光を浴びた！今日の目標達成" to "連続 $streak 日。いい一日を。"
-        else -> "外を歩けた！" to "正午までの散歩で、今日は保護の日になります。"
+        protectedDay -> "外を歩けた！" to "正午までの散歩で、今日は保護の日になります。"
+        else -> "外を歩けた！" to "朝の光で体内時計が整います。今日は連続には数えません。"
     }
 
-    /** 外歩きの判定窓（起床から60分）が過ぎたときの一言。正午まで取り返せることを伝える。 */
+    /** 達成にならなかった朝のカード。何が起きたかと達成の条件を、事実だけで伝える。 */
+    fun missTitle(record: DayRecord) = if (record.recoveryWalk == true) "今朝は外を歩けた" else "今朝の記録"
+
+    internal fun missText(reason: MissReason, record: DayRecord, target: Int, zone: ZoneId): String = when (reason) {
+        MissReason.SHORT_WALK -> "外歩きは ${record.outdoorMinutes ?: 0}分。達成の条件は${target}分です。"
+        MissReason.LATE_WALK -> {
+            val reached = record.outdoorReachedAt?.atZone(zone)?.toLocalTime()?.let(WidgetRules::clock) ?: "—"
+            val scheduled = record.scheduledWake?.let(WidgetRules::clock) ?: "—"
+            "外歩きが目標に届いたのは $reached。達成の条件は、予定の $scheduled から${SUCCESS_WINDOW_MIN}分以内です。"
+        }
+    }
+
+    /** 朝のTODOの上に出す、達成の締め切り。 */
+    fun deadlineText(time: LocalTime) = "${WidgetRules.clock(time)} までに歩き終えると達成"
+
+    /** 達成の締め切り（予定時刻から90分）が過ぎたときの一言。正午まで取り返せることを伝える。 */
     fun missedText(streak: Int, protections: Int, outdoorMin: Int): Pair<String, String> =
         if (streak > 0 && protections > 0) {
             "まだ間に合う" to "正午までに外を $outdoorMin 分歩けば、連続 $streak 日を守れます。"
         } else {
-            "まだ間に合う" to "正午までに外を歩くと、体内時計が整います。"
+            LATE_TITLE to "正午までに外を歩くと、体内時計が整います。"
         }
 
     /**
@@ -162,9 +180,12 @@ object Coach {
     /** ウィジェット（朝）の見出し。 */
     const val MORNING_HEADLINE = "外の光まで、あと少し"
 
-    /** 予定時刻から30分を過ぎてもまだ起きていないときのアラーム通知の文面。 */
-    fun lateText(remaining: Int?) =
-        "まだ間に合う" to if (remaining == null) "今起きれば、朝の光は浴びられる。" else "今起きれば、朝の光は浴びられる。あと $remaining 歩。"
+    /** 達成の時間を過ぎてもまだ起きていないときの文面。達成に間に合うとは書かず、今からできることを伝える。 */
+    const val LATE_TITLE = "今からでも、朝の光を"
+    const val LATE_BODY = "達成の時間は過ぎました。正午までに外を歩くと、体内時計が整います。"
+
+    /** 上の文面を使うアラーム通知。 */
+    fun lateText(remaining: Int?) = LATE_TITLE to if (remaining == null) LATE_BODY else "$LATE_BODY あと $remaining 歩。"
 }
 
 private const val COACH_CHANNEL = "coach"

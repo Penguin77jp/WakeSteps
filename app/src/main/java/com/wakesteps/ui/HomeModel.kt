@@ -3,13 +3,13 @@ package com.wakesteps.ui
 import com.wakesteps.AlarmSettings
 import com.wakesteps.DayRecord
 import com.wakesteps.DayStatus
-import com.wakesteps.OUTDOOR_WINDOW_MIN
 import com.wakesteps.OutdoorPhase
 import com.wakesteps.Proposal
 import com.wakesteps.RECOVERY_DEADLINE
 import com.wakesteps.WaitingProposal
 import com.wakesteps.WakeRepository
 import com.wakesteps.WakeSession
+import com.wakesteps.successDeadline
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -137,8 +137,7 @@ fun route(ui: HomeUi, celebrated: LocalDate?): Screen {
     val record = ui.today
     if (ui.session != null) return Screen.ALARM
     ui.phase?.takeIf { it.date == today }?.let { phase ->
-        val windowEnd = phase.since.plus(Duration.ofMinutes(OUTDOOR_WINDOW_MIN))
-        return if (ui.now.toInstant() < windowEnd) Screen.MORNING else Screen.RECOVERY
+        return if (ui.now.toInstant() <= successDeadline(phase.scheduled)) Screen.MORNING else Screen.RECOVERY
     }
     if (record?.success == true) return if (celebrated == today) Screen.HOME else Screen.CELEBRATE
     if (ui.now >= noon || record?.recoveryWalk != null) return Screen.HOME

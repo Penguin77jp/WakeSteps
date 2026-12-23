@@ -443,15 +443,15 @@ class MainActivity : ComponentActivity() {
     private suspend fun readOutdoorMinutes(state: HomeUi): Int {
         val zone = ZoneId.systemDefault()
         val today = state.now.toLocalDate()
-        val start = state.phase?.since
+        val start = state.phase?.countFrom
             ?: today.atTime(state.settings.wakeTime(today)).atZone(zone).toInstant()
         val end = minOf(Instant.now(), today.atTime(RECOVERY_DEADLINE).atZone(zone).toInstant())
         val perMinute = healthClient(this, requireBackground = false)?.stepsPerMinute(start, end) ?: return 0
         return OutdoorWalk.minutes(perMinute)
     }
 
-    private fun isLate(session: WakeSession) = System.currentTimeMillis() > session.date.atTime(session.scheduledWake)
-        .atZone(ZoneId.systemDefault()).plusMinutes(30).toInstant().toEpochMilli()
+    private fun isLate(session: WakeSession) =
+        pastSuccessDeadline(session.date, session.scheduledWake, ZoneId.systemDefault(), Instant.now())
 
     private fun testSheetUrl(url: String) {
         if (url.isBlank()) {

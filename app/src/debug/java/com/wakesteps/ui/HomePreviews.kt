@@ -97,6 +97,18 @@ private fun HomeDay() {
     HomeScreen(sampleHome(LocalTime.of(10, 20), successToday = true), previewRecent, {})
 }
 
+@Preview(name = "ホーム・昼（達成にならなかった）", widthDp = 360, heightDp = 900)
+@Composable
+private fun HomeMissed() {
+    val ui = sampleHome(LocalTime.of(12, 20), successToday = false)
+    val wake = ui.now.withHour(7).withMinute(0)
+    HomeScreen(ui.copy(streak = 0, today = DayRecord(
+        ui.now.toLocalDate(), scheduledWake = LocalTime.of(7, 0), alarmStartedAt = wake.toInstant(),
+        goalReachedAt = wake.plusMinutes(39).toInstant(), outdoorReachedAt = wake.plusMinutes(100).toInstant(),
+        outdoorMinutes = 10, success = false, recoveryWalk = true, wakeMethod = com.wakesteps.WakeMethod.FALLBACK
+    )), previewRecent, {})
+}
+
 @Preview(name = "ホーム・夜", widthDp = 360, heightDp = 900)
 @Composable
 private fun HomeNight() {

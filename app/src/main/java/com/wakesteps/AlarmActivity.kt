@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.wakesteps.ui.AlarmContent
+import java.time.Instant
 import java.time.ZoneId
 
 /** ロック画面の上に全画面で出すアラーム。玄関のコードを読むと自動で閉じる。 */
@@ -35,8 +36,7 @@ class AlarmActivity : ComponentActivity() {
         store.preferences.registerOnSharedPreferenceChangeListener(listener)
         setContent {
             val active = session ?: return@setContent
-            val late = System.currentTimeMillis() > active.date.atTime(active.scheduledWake)
-                .atZone(ZoneId.systemDefault()).plusMinutes(30).toInstant().toEpochMilli()
+            val late = pastSuccessDeadline(active.date, active.scheduledWake, ZoneId.systemDefault(), Instant.now())
             AlarmContent(active, late, restCount, store.entranceHash != null, alarmActions(this, store, active))
         }
     }
