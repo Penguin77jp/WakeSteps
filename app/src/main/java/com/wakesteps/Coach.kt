@@ -141,9 +141,14 @@ object Coach {
     /** 夜の声かけ。終わりの声かけは、時刻や回数を出さない。 */
     const val NIGHT_ASK_QUESTION = "今夜は、あとどのくらい自由に過ごす？"
     const val NIGHT_STOP_QUESTION = "ここで終わりにする？"
-    const val NIGHT_QUIT = "やめて寝る"
-    const val NIGHT_EXTEND = "あと15分"
+    const val NIGHT_QUIT = "これから寝ます"
+    const val NIGHT_EXTEND = "15分後にまた教えて"
     const val NIGHT_GOODNIGHT = "おやすみなさい"
+    const val NIGHT_STOP_NOTE = "寝るなら、スマホを置いてから眠るまでの時間を記録します。"
+    const val NIGHT_GOODNIGHT_AUTO = "このまま画面を消してください。あとは自動で記録します。"
+    const val NIGHT_GOODNIGHT_AGAIN = "まだ使っていたら、もう一度声をかけます。"
+    const val NIGHT_UNDO = "押し間違えた"
+    const val PREP_PURPOSE = "スマホを置いてから眠るまでの時間。7晩分たまると、あなたに合わせた長さになります。"
     const val NIGHT_RESIDENT_TITLE = "夜の声かけ"
     const val NIGHT_RESIDENT_BODY = "終わりの時刻に、画面で声をかけます。"
 

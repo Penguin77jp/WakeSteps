@@ -196,6 +196,45 @@ class NightTest {
         assertEquals("0分", NightForecast.duration(0))
     }
 
+    // ---- 押し間違えた ----
+
+    @Test fun undoingTheFirstPressRestoresTheNight() {
+        val before = NightRules.stopShown(NightRules.planned(empty, at("02:30")))
+        val pressed = NightRules.quit(before, at("02:31"))
+        // 取り消すまでの間に画面が消えていても、押す前に戻る。
+        val undone = NightRules.undoQuit(pressed.copy(released = true), before)
+        assertEquals(before, undone)
+        assertNull(undone.stopPressed)
+        assertEquals(NightAction.STOP, decide("02:32", undone).action)
+    }
+
+    @Test fun undoingASecondPressKeepsTheFirst() {
+        val first = NightRules.quit(NightRules.stopShown(NightRules.asked(empty)), at("03:31"))
+        val before = NightRules.stopShown(first)
+        val undone = NightRules.undoQuit(NightRules.quit(before, at("04:00")), before)
+        assertEquals(at("03:31"), undone.stopPressed)
+        assertNull(undone.quitAt)
+        assertEquals(before, undone)
+    }
+
+    @Test fun undoingFromTheAskScreenThenPressingAgain() {
+        val before = NightRules.asked(empty)
+        val undone = NightRules.undoQuit(NightRules.quit(before, at("01:40")), before)
+        assertEquals(before, undone)
+        assertEquals(NightAction.NONE, decide("01:41", undone).action)
+        val again = NightRules.quit(NightRules.stopShown(undone), at("03:35"))
+        assertEquals(at("03:35"), again.stopPressed)
+        assertEquals(at("03:35"), again.quitAt)
+    }
+
+    @Test fun prepSamplesIgnoreAnUndoneNight() {
+        val before = NightRules.stopShown(empty).copy(asleepAt = at("03:50"))
+        val pressed = NightRules.quit(before, at("03:30"))
+        val down = mapOf(date to at("03:30"))
+        assertEquals(listOf(20L), PrepTime.samples(listOf(pressed), down))
+        assertEquals(emptyList<Long>(), PrepTime.samples(listOf(NightRules.undoQuit(pressed, before)), down))
+    }
+
     // ---- 寝る準備と寝つき ----
 
     private fun sleepNights(count: Int, minutes: (Int) -> Long, pressed: Boolean = true): Pair<List<NightRecord>, Map<LocalDate, Instant>> {

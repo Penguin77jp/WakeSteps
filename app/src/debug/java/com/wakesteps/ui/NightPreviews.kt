@@ -21,6 +21,10 @@ private fun NightAskPreview() = NightAskScreen(
 @Composable
 private fun NightStopPreview() = NightStopScreen(4_000, onQuit = {}, onExtend = {})
 
+@Preview(name = "夜・おやすみなさい", widthDp = 360, heightDp = 640, fontScale = 1.3f)
+@Composable
+private fun GoodnightPreview() = GoodnightScreen(onUndo = {})
+
 @Preview(name = "朝の1問", widthDp = 360)
 @Composable
 private fun SleepQuestionPreview() = SleepQuestionCard(

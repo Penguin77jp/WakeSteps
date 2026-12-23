@@ -28,9 +28,9 @@ internal data class NightRecord(
     val date: LocalDate,
     /** 決めた終わりの時刻。起床時刻を変えても動かさない。 */
     val stopPlan: Instant? = null,
-    /** 「やめて寝る」を最初に押した時刻。 */
+    /** 「これから寝ます」を最初に押した時刻。 */
     val stopPressed: Instant? = null,
-    /** 「あと15分」を押した回数。終わりの声かけを出していない夜は null。 */
+    /** 「15分後にまた教えて」を押した回数。終わりの声かけを出していない夜は null。 */
     val extensions: Int? = null,
     /** Sleep API からの推定（補正する前の値）。 */
     val estimate: Instant? = null,
@@ -40,11 +40,11 @@ internal data class NightRecord(
     val answered: Boolean = false,
     /** 決める画面を出した。 */
     val asked: Boolean = false,
-    /** 「あと15分」や、選ばずに離れたあとの、次に声をかける時刻。 */
+    /** 「15分後にまた教えて」や、選ばずに離れたあとの、次に声をかける時刻。 */
     val snoozeUntil: Instant? = null,
-    /** 直近の「やめて寝る」。 */
+    /** 直近の「これから寝ます」。 */
     val quitAt: Instant? = null,
-    /** 「やめて寝る」のあとで、一度スマホを使うのをやめた。 */
+    /** 「これから寝ます」のあとで、一度スマホを使うのをやめた。 */
     val released: Boolean = false
 ) {
     /** 今夜の流れが始まっている。起床時刻を遅らせて、決める画面の時刻より前に戻っても続ける。 */
@@ -161,6 +161,15 @@ internal object NightRules {
         extensions = (state.extensions ?: 0) + 1, snoozeUntil = now.plus(Duration.ofMinutes(EXTEND_MIN))
     )
 
+    /**
+     * 押し間違いの取り消し。その回の「これから寝ます」が書き換えた項目だけを、押す前の [before] に戻す。
+     * 前に一度きちんと押していた夜は、最初に押した時刻が残る。
+     */
+    fun undoQuit(state: NightRecord, before: NightRecord) = state.copy(
+        stopPressed = before.stopPressed, quitAt = before.quitAt, released = before.released,
+        snoozeUntil = before.snoozeUntil, asked = before.asked, stopPlan = before.stopPlan
+    )
+
     /** 終わりの声かけを通知で出した。回数は増やさず、15分は重ねない。 */
     fun extendQuietly(state: NightRecord, now: Instant) =
         stopShown(state).copy(snoozeUntil = now.plus(Duration.ofMinutes(EXTEND_MIN)))
@@ -219,7 +228,7 @@ internal object PrepTime {
     const val MANUAL_STEP = 15
 
     /**
-     * 「やめて寝る」を押した夜の、スマホを置いてから眠るまで（分）。古い順。
+     * 「これから寝ます」を押した夜の、スマホを置いてから眠るまで（分）。古い順。
      * [phoneDown] は起床の日付ごとのスマホを置いた時刻。
      */
     fun samples(nights: Collection<NightRecord>, phoneDown: Map<LocalDate, Instant>): List<Long> =

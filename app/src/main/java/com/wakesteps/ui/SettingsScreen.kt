@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.wakesteps.AlarmSettings
 import com.wakesteps.AppUpdates
 import com.wakesteps.BuildConfig
+import com.wakesteps.Coach
 import com.wakesteps.PhoneUsage
 import com.wakesteps.PrepTime
 import com.wakesteps.Proposal
@@ -259,7 +260,7 @@ internal fun SettingsScreen(
                         Column(Modifier.weight(1f)) {
                             Text("夜の声かけ", color = palette.text, fontSize = 15.sp)
                             Text("スマホを置く目標の2時間前に、今夜の終わりの時刻を決める画面を出します。ロックはしません。",
-                                color = palette.muted, fontSize = 12.sp)
+                                style = LocalTextStyle.current.merge(PhraseStyle), color = palette.muted, fontSize = 12.sp)
                         }
                         Switch(
                             checked = ui.nightEnabled, onCheckedChange = actions.onNightEnabled,
@@ -271,6 +272,7 @@ internal fun SettingsScreen(
                     Stepper("寝る準備と寝つき", ui.prepManual?.let { "${it}分" } ?: "自動", null, palette,
                         { actions.onPrep(PrepTime.step(ui.prep, -1)) },
                         { actions.onPrep(PrepTime.step(ui.prep, 1)) })
+                    Text(Coach.PREP_PURPOSE, style = LocalTextStyle.current.merge(PhraseStyle), color = palette.muted, fontSize = 12.sp)
                     if (ui.prepManual != null) TextButton(onClick = { actions.onPrep(null) }) {
                         Text("自動に戻す", color = palette.highlight)
                     }
@@ -332,7 +334,7 @@ private fun SettingRow(name: String, value: String, note: String?, palette: Pale
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(Modifier.weight(1f)) {
-            Text(name, color = palette.text, fontSize = 15.sp)
+            Text(name, style = LocalTextStyle.current.merge(PhraseStyle), color = palette.text, fontSize = 15.sp)
             if (note != null) Text(note, color = palette.highlight, fontSize = 12.sp)
         }
         Text(value, color = palette.highlight, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -343,7 +345,7 @@ private fun SettingRow(name: String, value: String, note: String?, palette: Pale
 private fun Stepper(name: String, value: String, note: String?, palette: Palette, minus: () -> Unit, plus: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(name, color = palette.text, fontSize = 15.sp)
+            Text(name, style = LocalTextStyle.current.merge(PhraseStyle), color = palette.text, fontSize = 15.sp)
             if (note != null) Text(note, color = palette.highlight, fontSize = 12.sp)
         }
         TextButton(onClick = minus) { Text("−", color = palette.text, fontSize = 20.sp) }

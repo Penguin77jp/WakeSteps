@@ -150,6 +150,8 @@ fun NightStopScreen(waited: Long, onQuit: () -> Unit, onExtend: () -> Unit) {
     NightBox {
         Text(Coach.NIGHT_STOP_QUESTION, style = PhraseStyle, color = NightPalette.text, fontSize = 24.sp, fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center)
+        Text(Coach.NIGHT_STOP_NOTE, style = PhraseStyle, color = NightPalette.muted, fontSize = 14.sp,
+            textAlign = TextAlign.Center)
         Box(
             Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
                 .background(if (ready) Color.Transparent else NightPalette.track)
@@ -172,9 +174,19 @@ fun NightStopScreen(waited: Long, onQuit: () -> Unit, onExtend: () -> Unit) {
     }
 }
 
+/** 「これから寝ます」のあと。画面を消すか離れるまで出したままにする。 */
 @Composable
-fun GoodnightScreen() {
-    NightBox { Text(Coach.NIGHT_GOODNIGHT, color = NightPalette.text, fontSize = 24.sp) }
+fun GoodnightScreen(onUndo: () -> Unit) {
+    NightBox {
+        Text(Coach.NIGHT_GOODNIGHT, color = NightPalette.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Text(Coach.NIGHT_GOODNIGHT_AUTO, style = PhraseStyle, color = NightPalette.text, fontSize = 15.sp,
+            textAlign = TextAlign.Center)
+        Text(Coach.NIGHT_GOODNIGHT_AGAIN, style = PhraseStyle, color = NightPalette.muted, fontSize = 14.sp,
+            textAlign = TextAlign.Center)
+        TextButton(onClick = onUndo, modifier = Modifier.padding(top = 24.dp).heightIn(min = 48.dp)) {
+            Text(Coach.NIGHT_UNDO, color = NightPalette.muted, fontSize = 14.sp)
+        }
+    }
 }
 
 /** 朝の1問：眠った時刻。答えは記録のためだけに使い、評価しない。 */

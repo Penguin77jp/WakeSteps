@@ -9,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -24,16 +23,17 @@ import com.wakesteps.ui.NightStopScreen
 import com.wakesteps.ui.STOP_WAIT_MS
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.time.Duration
 import java.time.Instant
 import java.time.ZonedDateTime
 
-private const val GOODNIGHT_MS = 1_500L
 private const val END_CHECK_MS = 30_000L
 
 /**
  * 夜の決める画面と終わりの声かけ。ロック画面の上には出さず、画面も点けない。
  * 選ばずに離れたら閉じる（決める画面は「今は決めない」、終わりの声かけは1分後にもう一度）。
+ * 「おやすみなさい」は画面を消すか離れるまで出したままにし、画面は点けたままにしない。
  */
 class NightActivity : ComponentActivity() {
     private val store by lazy { WakeStore(this) }
@@ -44,6 +44,8 @@ class NightActivity : ComponentActivity() {
     private var free by mutableIntStateOf(0)
     private var waited by mutableLongStateOf(0L)
     private var goodnight by mutableStateOf(false)
+    /** 「これから寝ます」を押す直前の記録。「押し間違えた」で戻す。 */
+    private var beforeQuit: NightRecord? = null
     /** 選んだ、または夜が終わっていて閉じる。離れたことには数えない。 */
     private var done = false
 
@@ -54,13 +56,13 @@ class NightActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         if (!begin(intent, savedInstanceState)) return close()
-        // 出したまま夜の終わりになったら閉じる（「おやすみなさい」は最後まで出す）。
+        // 出したまま夜の終わりになったら閉じる。
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 val end = NightRules.end(night?.wake ?: return@repeatOnLifecycle)
                 // 時刻の変更にも追いつくように、区切って待つ。
                 while (Instant.now() < end) delay(Duration.between(Instant.now(), end).toMillis().coerceIn(0, END_CHECK_MS))
-                if (!goodnight) close()
+                close()
             }
         }
         // 10秒は、この画面が前に出ている間だけ数える。
@@ -80,8 +82,8 @@ class NightActivity : ComponentActivity() {
                 val current = night ?: return@MaterialTheme
                 when {
                     goodnight -> {
-                        LaunchedEffect(Unit) { delay(GOODNIGHT_MS); goHome() }
-                        GoodnightScreen()
+                        BackHandler { goHome() }
+                        GoodnightScreen(onUndo = ::undo)
                     }
                     action == NightAction.ASK -> {
                         BackHandler { close() }
@@ -125,11 +127,13 @@ class NightActivity : ComponentActivity() {
             waited = saved.getLong("waited")
             goodnight = saved.getBoolean("goodnight")
             done = goodnight
+            beforeQuit = saved.getString("before_quit")?.let { NightRecord.fromJson(JSONObject(it)) }
             return true
         }
         shownAt = now.toInstant()
         waited = 0
         goodnight = false
+        beforeQuit = null
         done = false
         free = NightForecast.initialFree(shownAt, current.wake, current.target, prep)
         store.updateNight(current.date) { if (wanted == NightAction.ASK) NightRules.asked(it) else NightRules.stopShown(it) }
@@ -154,8 +158,23 @@ class NightActivity : ComponentActivity() {
     private fun quit() {
         val current = night ?: return
         done = true
-        store.updateNight(current.date) { NightRules.quit(it, Instant.now()) }
+        store.updateNight(current.date) {
+            beforeQuit = it
+            NightRules.quit(it, Instant.now())
+        }
         goodnight = true
+        NightService.sync(this)
+    }
+
+    /** 押し間違い。記録を押す前に戻して、前の画面に戻る。10秒は待たせ直さない。 */
+    private fun undo() {
+        val current = night ?: return
+        val before = beforeQuit ?: return
+        beforeQuit = null
+        store.updateNight(current.date) { NightRules.undoQuit(it, before) }
+        waited = STOP_WAIT_MS
+        goodnight = false
+        done = false
         NightService.sync(this)
     }
 
@@ -201,6 +220,7 @@ class NightActivity : ComponentActivity() {
         outState.putInt("free", free)
         outState.putLong("waited", waited)
         outState.putBoolean("goodnight", goodnight)
+        outState.putString("before_quit", beforeQuit?.toJson()?.toString())
         super.onSaveInstanceState(outState)
     }
 
