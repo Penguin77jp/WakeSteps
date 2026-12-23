@@ -9,14 +9,17 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.UserManager
 import android.util.Log
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.location.ActivityRecognition
 import com.google.android.gms.location.SleepClassifyEvent
 import com.google.android.gms.location.SleepSegmentEvent
 import com.google.android.gms.location.SleepSegmentRequest
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Duration
 import java.time.Instant
+import kotlin.coroutines.resume
 
 /**
  * Sleep API の出来事を直近3日分だけ持つ。約10分おきに書くので、ほかの画面が読み直さないよう別のファイルにする。
@@ -60,23 +63,52 @@ internal class SleepEvents(context: Context) {
  * 使えない端末や登録の失敗は記録に残すだけで、ほかの動きは止めない。
  */
 internal object SleepApi {
-    fun sync(context: Context) {
-        if (Build.VERSION.SDK_INT < 29) return
+    /** 登録する。結果はあとから届き、記録してから [done] を呼ぶ（登録しないときはすぐ呼ぶ）。 */
+    fun sync(context: Context, done: () -> Unit = {}) {
+        if (Build.VERSION.SDK_INT < 29) return done()
         // 再起動後の最初のロック解除までは、開発者サービスが使えないことがある。解除後の起動の知らせでやり直す。
-        if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return
-        if (!WakeStore(context).settings.enabled) return unsubscribe(context)
-        if (context.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) return
+        if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return done()
+        if (!WakeStore(context).settings.enabled) {
+            unsubscribe(context)
+            return done()
+        }
+        if (context.checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+            // 許可がない間に届かないのは故障ではないので、戻って登録できた時刻から数え直す。
+            GuardStore(context).clearSleep()
+            return done()
+        }
+        val app = context.applicationContext
+        fun failed(error: Exception) {
+            Log.w("WakeSteps", "Sleep API に登録できませんでした。", error)
+            val reason = SleepFailure.of((error as? ApiException)?.statusCode, error is SecurityException)
+            GuardStore(app).sleepFailed(reason, Instant.now())
+        }
         try {
             ActivityRecognition.getClient(context)
                 .requestSleepSegmentUpdates(receiver(context), SleepSegmentRequest.getDefaultSleepSegmentRequest())
-                .addOnFailureListener { Log.w("WakeSteps", "Sleep API に登録できませんでした。", it) }
+                .addOnSuccessListener {
+                    // 返事を待つ間にアラームがオフになっていたら、記録を残さない。
+                    if (WakeStore(app).settings.enabled) GuardStore(app).sleepRegistered(Instant.now())
+                    done()
+                }
+                .addOnFailureListener {
+                    failed(it)
+                    done()
+                }
         } catch (error: Exception) {
-            Log.w("WakeSteps", "Sleep API に登録できませんでした。", error)
+            failed(error)
+            done()
         }
+    }
+
+    /** [sync] して、結果が記録されるまで待つ。呼ぶ側で待つ時間を区切る。 */
+    suspend fun register(context: Context) = suspendCancellableCoroutine { waiting ->
+        sync(context) { if (waiting.isActive) waiting.resume(Unit) }
     }
 
     fun unsubscribe(context: Context) {
         if (Build.VERSION.SDK_INT < 29) return
+        GuardStore(context).clearSleep()
         try {
             ActivityRecognition.getClient(context).removeSleepSegmentUpdates(receiver(context))
                 .addOnFailureListener { Log.w("WakeSteps", "Sleep API の登録を外せませんでした。", it) }
@@ -100,6 +132,10 @@ class SleepReceiver : BroadcastReceiver() {
             return
         }
         try {
+            if (SleepSegmentEvent.hasEvents(intent) || SleepClassifyEvent.hasEvents(intent)) {
+                GuardStore(context).sleepReceived(Instant.now())
+                GuardCheck.dataReceived(context)
+            }
             val events = SleepEvents(context)
             if (SleepSegmentEvent.hasEvents(intent)) {
                 events.addSegments(SleepSegmentEvent.extractEvents(intent)

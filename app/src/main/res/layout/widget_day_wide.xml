@@ -13,6 +13,7 @@
 <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="end">
 <TextView android:id="@+id/totalLabel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="合計" android:textColor="#6B5A49" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
 <TextView android:id="@+id/total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="48日" android:textColor="#2B2118" android:textSize="17sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="11sp" android:autoSizeMaxTextSize="17sp" android:autoSizeStepGranularity="1sp" />
+<TextView android:id="@+id/setup" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="設定が必要" android:textColor="#B4530A" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:visibility="gone" />
 </LinearLayout>
 </LinearLayout>
 <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />

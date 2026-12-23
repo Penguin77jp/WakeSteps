@@ -122,6 +122,15 @@ class AlarmSchedule(private val context: Context) {
     }
 
     fun ensureDaily() = store.locked {
+        if (!store.settings.enabled || !canSchedule()) return@locked
+        restoreAlarms()
+        MorningService.sync(context)
+        NightService.sync(context)
+        SleepApi.sync(context)
+    }
+
+    /** 消えた予約だけを入れ直す。裏からの確認でも呼ぶので、サービスは起動しない。 */
+    fun restoreAlarms() = store.locked {
         val settings = store.settings
         if (!settings.enabled || !canSchedule()) return@locked
         if (store.dailyAt == 0L || pending(ACTION_DAILY) == null) scheduleDaily(settings)
@@ -131,10 +140,7 @@ class AlarmSchedule(private val context: Context) {
             scheduleOutdoorCheck(Instant.now().plusSeconds(60))
         }
         store.confirm?.let { if (pending(ACTION_CONFIRM) == null) scheduleConfirm(maxOf(it.fireAt, System.currentTimeMillis() + 1_000L)) }
-        MorningService.sync(context)
         if (store.nightAt == 0L || pending(ACTION_NIGHT) == null) scheduleNight(settings)
-        NightService.sync(context)
-        SleepApi.sync(context)
         store.session?.let { session ->
             if (pending(ACTION_REMINDER) == null) {
                 val remaining = session.reminderAt - System.currentTimeMillis()
@@ -229,6 +235,18 @@ class AlarmReceiver : BroadcastReceiver() {
         if (intent.action in SYSTEM_ACTIONS) GymCheck.restore(context, notifyIfDue = true)
         val store = WakeStore(context)
         store.locked { receive(context, intent, store) }
+        // 寝る前に気づけるように、夜の決める画面の時刻にも許可を調べる（夜の声かけがオフでも）。
+        if (intent.action == ACTION_NIGHT) {
+            val result = goAsync()
+            val app = context.applicationContext
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    withTimeoutOrNull(9_000) { GuardCheck.run(app) }
+                } finally {
+                    result.finish()
+                }
+            }
+        }
     }
 
     private fun receive(context: Context, intent: Intent, store: WakeStore) {

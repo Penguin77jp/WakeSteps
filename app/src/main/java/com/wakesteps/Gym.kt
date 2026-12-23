@@ -136,7 +136,9 @@ class GymLog(private val context: Context) {
 /** 開始から3時間たってもジムが続いていたら、止め忘れかを1回だけ聞く。 */
 object GymCheck {
     private const val CHANNEL = "gym"
-    private const val NOTIFICATION = 5
+    // 5 は朝の外歩きの常駐通知が使う。
+    private const val NOTIFICATION = 15
+    private const val OLD_NOTIFICATION = 5
     const val EXTRA_TAB = "tab"
     const val TAB_EXERCISE = "exercise"
 
@@ -164,7 +166,12 @@ object GymCheck {
 
     fun cancel(context: Context) {
         context.getSystemService(AlarmManager::class.java).cancel(pending(context))
-        context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION)
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.cancel(NOTIFICATION)
+        // 以前の版が出した通知。同じ番号の朝の通知は消さないように、チャンネルで見分ける。
+        if (manager.activeNotifications.any { it.id == OLD_NOTIFICATION && it.notification.channelId == CHANNEL }) {
+            manager.cancel(OLD_NOTIFICATION)
+        }
     }
 
     private fun pending(context: Context) = PendingIntent.getBroadcast(

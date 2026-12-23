@@ -64,9 +64,14 @@ import com.wakesteps.ui.loadHome
 import com.wakesteps.ui.route
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
+
+private const val REGISTERING = "登録しています…"
 
 class MainActivity : ComponentActivity() {
     private val store by lazy { WakeStore(this) }
@@ -93,6 +98,9 @@ class MainActivity : ComponentActivity() {
     private var exerciseJob: kotlinx.coroutines.Job? = null
     private var onboarded by mutableStateOf(true)
     private var syncStatus by mutableStateOf("")
+    private val guard by lazy { GuardStore(this) }
+    private var sleepLine by mutableStateOf(SleepLine(""))
+    private var sleepNote by mutableStateOf("")
     private var proposalDismissed by mutableStateOf<String?>(null)
     private var updateJob: kotlinx.coroutines.Job? = null
     private var latestUpdateCheck: Long? = null
@@ -133,6 +141,8 @@ class MainActivity : ComponentActivity() {
             ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.AUTO
         refreshState()
         store.preferences.registerOnSharedPreferenceChangeListener(listener)
+        // Sleep API の登録の返事やデータは、あとから届く。
+        guard.preferences.registerOnSharedPreferenceChangeListener(listener)
         setContent {
             MaterialTheme {
                 val state = ui ?: return@MaterialTheme
@@ -235,12 +245,13 @@ class MainActivity : ComponentActivity() {
                                     refreshGymRecords()
                                 }
                             ))
-                            Tab.SETTINGS -> SettingsScreen(state, soundTitle(), chosenSound, message, store.sheetUrl, syncStatus, usageAllowed, theme, music, store.entranceHash != null, SettingsActions(
+                            Tab.SETTINGS -> SettingsScreen(state, soundTitle(), chosenSound, message, store.sheetUrl, syncStatus, usageAllowed, theme, music, store.entranceHash != null, sleepLine, sleepNote, SettingsActions(
                                 onBack = { tab = Tab.HOME },
                                 onSave = ::applySettings,
                                 onPickSound = ::chooseSound,
                                 onRevert = { report(repository.revert(it), "元に戻しました。") },
                                 onTestUrl = ::testSheetUrl,
+                                onRegisterSleep = ::registerSleep,
                                 onCheckUpdate = { checkAppUpdate(manual = true) },
                                 onTheme = { mode ->
                                     theme = mode
@@ -277,7 +288,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        GuardCheck.appVisible = true
+    }
+
     override fun onStop() {
+        GuardCheck.appVisible = false
         // 画面を離れたら同期は取りやめる（回転では続ける）。
         if (!isChangingConfigurations) music.close()
         super.onStop()
@@ -290,6 +307,8 @@ class MainActivity : ComponentActivity() {
         if (!usageWasAllowed && usageAllowed) WakeSync.request(this)
         checkAppUpdate()
         schedule.ensureDaily()
+        sleepNote = ""
+        GuardCheck.requestFromApp(this)
         GymCheck.restore(this, notifyIfDue = false)
         if (tab == Tab.EXERCISE || tab == Tab.HOME) reloadExercise()
         lifecycleScope.launch {
@@ -390,11 +409,15 @@ class MainActivity : ComponentActivity() {
 
     /** 通知から開いたときは、その通知に関係するタブを開く。 */
     private fun openTabFrom(intent: Intent?) {
-        if (intent?.getStringExtra(GymCheck.EXTRA_TAB) == GymCheck.TAB_EXERCISE) tab = Tab.EXERCISE
+        when (intent?.getStringExtra(GymCheck.EXTRA_TAB)) {
+            GymCheck.TAB_EXERCISE -> tab = Tab.EXERCISE
+            GuardCheck.TAB_SETTINGS -> tab = Tab.SETTINGS
+        }
     }
 
     override fun onDestroy() {
         store.preferences.unregisterOnSharedPreferenceChangeListener(listener)
+        guard.preferences.unregisterOnSharedPreferenceChangeListener(listener)
         super.onDestroy()
     }
 
@@ -403,6 +426,25 @@ class MainActivity : ComponentActivity() {
         onboarded = store.preferences.getBoolean("onboarded", false)
         usageAllowed = PhoneUsage.granted(this)
         needs = Permissions.check(this, healthAllowed)
+        sleepLine = GuardRules.sleepLine(
+            guard.sleep, ZonedDateTime.now(), Duration.ofMillis(android.os.SystemClock.elapsedRealtime()),
+            Build.VERSION.SDK_INT >= 29, store.settings.enabled
+        )
+    }
+
+    private fun registerSleep() {
+        if (sleepNote == REGISTERING) return
+        sleepNote = REGISTERING
+        lifecycleScope.launch {
+            val answered = withTimeoutOrNull(10_000) { SleepApi.register(applicationContext) } != null
+            refreshState()
+            sleepNote = when {
+                !answered -> "返事に時間がかかっています。少し待ってから、もう一度見てください。"
+                guard.sleep.failure != null -> "登録できませんでした。"
+                else -> "登録しました。データが届くと「受信中」に変わります。"
+            }
+            GuardCheck.requestFromApp(this@MainActivity)
+        }
     }
 
     private suspend fun refreshHealth() {
@@ -507,6 +549,8 @@ class MainActivity : ComponentActivity() {
             is ChangeResult.Rejected -> result.reason
         }
         refreshState()
+        // オフにしたら、残った知らせをすぐ消す。
+        GuardCheck.requestFromApp(this)
     }
 
     private fun chooseSound() {

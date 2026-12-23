@@ -108,7 +108,8 @@ internal object Permissions {
         "night_watch" to NotificationManager.IMPORTANCE_MIN,
         "night_prompt" to NotificationManager.IMPORTANCE_MIN,
         "coach" to NotificationManager.IMPORTANCE_MIN,
-        "gym" to NotificationManager.IMPORTANCE_MIN
+        "gym" to NotificationManager.IMPORTANCE_MIN,
+        GuardCheck.CHANNEL to NotificationManager.IMPORTANCE_MIN
     )
 
     /** 重要度が下げられた、またはオフにされたチャンネル。なければ null。 */

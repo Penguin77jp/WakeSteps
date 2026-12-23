@@ -63,7 +63,7 @@ private val SleepColor = Color(0xFF6EA8FF)
 private fun time(instant: Instant) = clock(instant.atZone(ZoneId.systemDefault()).toLocalTime())
 
 /** 文節で折り返し、行の長さをそろえる（文節の区切りは Android 13 以降）。1文字だけの行を作らないため。 */
-private val PhraseStyle = TextStyle(
+internal val PhraseStyle = TextStyle(
     lineBreak = LineBreak(LineBreak.Strategy.Balanced, LineBreak.Strictness.Strict, LineBreak.WordBreak.Phrase),
     localeList = LocaleList("ja")
 )

@@ -60,6 +60,26 @@ suspend fun HealthConnectClient.hasAllPermissions(): Boolean = try {
     false
 }
 
+/**
+ * 裏で調べる用。確かめられない（ロック解除前、Health Connect が使えない・答えない）ときは null。
+ * 起動時の画面と違い、外れたとは扱わない。
+ */
+internal suspend fun backgroundHealthGrant(context: Context): Boolean? = try {
+    if (!context.getSystemService(UserManager::class.java).isUserUnlocked ||
+        HealthConnectClient.getSdkStatus(context) != HealthConnectClient.SDK_AVAILABLE
+    ) null else {
+        val client = HealthConnectClient.getOrCreate(context)
+        // 起動時の画面と同じく、バックグラウンドで読めない端末は許可なしと数える。
+        client.features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
+            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE &&
+            client.permissionController.getGrantedPermissions().containsAll(client.requestedPermissions())
+    }
+} catch (error: Exception) {
+    if (error is CancellationException) throw error
+    Log.w("WakeSteps", "Could not check Health Connect permissions", error)
+    null
+}
+
 suspend fun HealthConnectClient.stepsSince(startedAt: Long): Long? {
     val start = Instant.ofEpochMilli(startedAt)
     val now = Instant.now()

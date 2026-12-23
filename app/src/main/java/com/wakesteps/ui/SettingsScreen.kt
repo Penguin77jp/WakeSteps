@@ -22,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +55,7 @@ import com.wakesteps.PhoneUsage
 import com.wakesteps.PrepTime
 import com.wakesteps.Proposal
 import com.wakesteps.ProposalStatus
+import com.wakesteps.SleepLine
 import com.wakesteps.SettingRule
 import com.wakesteps.MANUAL_EARLIEST
 import com.wakesteps.MANUAL_LATEST
@@ -69,6 +71,7 @@ class SettingsActions(
     val onPickSound: () -> Unit,
     val onRevert: (String) -> Unit,
     val onTestUrl: (String) -> Unit,
+    val onRegisterSleep: () -> Unit,
     val onCheckUpdate: () -> Unit,
     val onTheme: (ThemeMode) -> Unit,
     val onNightEnabled: (Boolean) -> Unit,
@@ -91,6 +94,8 @@ internal fun SettingsScreen(
     theme: ThemeMode,
     music: MusicSyncModel,
     entranceSet: Boolean,
+    sleep: SleepLine,
+    sleepNote: String,
     actions: SettingsActions
 ) {
     val palette = LocalPalette.current
@@ -269,6 +274,11 @@ internal fun SettingsScreen(
                     if (ui.prepManual != null) TextButton(onClick = { actions.onPrep(null) }) {
                         Text("自動に戻す", color = palette.highlight)
                     }
+                    Divider(palette)
+                    Text(sleep.text, style = LocalTextStyle.current.merge(PhraseStyle), color = palette.text, fontSize = 14.sp)
+                    sleep.reason?.let { Text(it, color = palette.muted, fontSize = 13.sp) }
+                    if (sleep.retry) OutlinedButton(onClick = actions.onRegisterSleep) { Text("登録し直す", color = palette.text) }
+                    if (sleepNote.isNotEmpty()) Text(sleepNote, color = palette.highlight, fontSize = 13.sp)
                     Divider(palette)
                     Text("眠った時刻は、Google Play 開発者サービスの Sleep API（Android 10以降）の推定を使い、朝に直せます。録音はしません。",
                         color = palette.muted, fontSize = 13.sp)

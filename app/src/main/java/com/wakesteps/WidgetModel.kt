@@ -34,6 +34,8 @@ internal data class WidgetModel(
     val nightTime: String?,
     val bedtime: String?,
     val streakText: String?,
+    /** 許可などが外れているときの一言。昼と夜の補足の行と入れ替える。 */
+    val setup: String?,
     /** 次に表示を切り替える時刻。 */
     val nextSwitch: ZonedDateTime
 )
@@ -85,7 +87,8 @@ internal object WidgetRules {
         week: List<Pair<String, DayStatus>>,
         today: DayRecord?,
         nextWake: ZonedDateTime?,
-        done: Set<MorningStep> = emptySet()
+        done: Set<MorningStep> = emptySet(),
+        needsSetup: Boolean = false
     ): WidgetModel {
         val active = phaseActive(phase, now)
         val mode = mode(now, settings.wakeTime(now.toLocalDate()), active)
@@ -118,6 +121,8 @@ internal object WidgetRules {
             // 就寝の目安は、スマホを置く目標（起床 − 目標までの分数）。就寝リマインダーの30分後。
             bedtime = next?.let { clock(it.minusMinutes(settings.phoneLead.toLong()).toLocalTime()) },
             streakText = if (streak > 0) "${streak}日連続" else null,
+            // 朝の外歩き中は、歩き終えることを優先して出さない。
+            setup = SETUP_NEEDED.takeIf { needsSetup && mode != WidgetMode.MORNING },
             nextSwitch = nextSwitch(now, { settings.wakeTime(it) }, deadline)
         )
     }

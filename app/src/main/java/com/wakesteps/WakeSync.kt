@@ -96,6 +96,8 @@ class WakeSyncJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         job = scope.launch {
             try {
+                // 同期より先に調べる。同期の途中で失敗しても、許可の確認は抜けない。
+                GuardCheck.run(applicationContext)
                 WakeSync.run(applicationContext)
             } finally {
                 if (kotlin.coroutines.coroutineContext[Job]?.isCancelled != true) jobFinished(params, false)

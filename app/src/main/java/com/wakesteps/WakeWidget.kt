@@ -74,7 +74,8 @@ internal object WidgetUpdater {
             now, repository.settings, repository.outdoorPhase, repository.streak,
             records.count { it.success == true },
             repository.lastSevenDays().map { (date, status) -> WidgetRules.dayLabel(date) to status },
-            records.firstOrNull { it.date == now.toLocalDate() }, repository.nextWake, WakeStore(context).checklist
+            records.firstOrNull { it.date == now.toLocalDate() }, repository.nextWake, WakeStore(context).checklist,
+            GuardStore(context).problems.isNotEmpty()
         )
     }
 
@@ -108,6 +109,11 @@ internal object WidgetUpdater {
         fun RemoteViews.padding(dp: Int) {
             val px = (dp * context.resources.displayMetrics.density).toInt()
             setViewPadding(R.id.widget_root, px, px, px, px)
+        }
+        // 「設定が必要」は、行を増やさずに [replaced] の場所に出す。大きさを変えても同じ画面が使い回されるので、毎回両方を指定する。
+        fun RemoteViews.setup(vararg replaced: Int) {
+            setViewVisibility(R.id.setup, if (model.setup == null) View.GONE else View.VISIBLE)
+            replaced.forEach { setViewVisibility(it, if (model.setup == null) View.VISIBLE else View.GONE) }
         }
         val views = when (model.mode) {
             WidgetMode.MORNING -> if (wide) RemoteViews(pkg, R.layout.widget_morning_wide).apply {
@@ -146,6 +152,9 @@ internal object WidgetUpdater {
                 setTextViewText(R.id.unit, "/ ${model.target}分")
                 setTextColor(R.id.unit, 0xFF6B5A49.toInt())
                 setTextViewText(R.id.totalLine, model.nextLabel)
+                setup()
+                setViewVisibility(R.id.unit, View.VISIBLE)
+                setViewVisibility(R.id.totalLine, View.VISIBLE)
             }
             WidgetMode.DAY -> if (wide) RemoteViews(pkg, R.layout.widget_day_wide).apply {
                 setTextViewText(R.id.big, model.dayBig)
@@ -165,7 +174,6 @@ internal object WidgetUpdater {
                         DotKind.SOFT -> R.drawable.widget_dot_soft
                     })
                 }
-                setTextViewText(R.id.walk, model.todayWalk.orEmpty())
                 setTextViewText(R.id.next, model.nextWakeLabel.orEmpty())
                 if (!full) {
                     // 連続日数（か合計）と7つの丸だけにする。
@@ -173,14 +181,28 @@ internal object WidgetUpdater {
                     padding(12)
                     hide(R.id.totalLabel, R.id.total, R.id.walk, R.id.next, *dayIds)
                 }
+                // 全部出すときは「今朝の外歩き」と入れ替える（右上は、大きい文字だと入りきらない）。
+                setTextViewText(R.id.walk, model.setup ?: model.todayWalk.orEmpty())
+                setTextColor(R.id.walk, if (model.setup == null) 0xFF6B5A49.toInt() else 0xFFB4530A.toInt())
+                // 小さい表示には補足の行がないので、右上に出し、幅を空けるために飾りの炎を外す。
+                val corner = model.setup != null && !full
+                setViewVisibility(R.id.setup, if (corner) View.VISIBLE else View.GONE)
+                setViewVisibility(R.id.flame, if (corner) View.GONE else View.VISIBLE)
+                if (full) setViewVisibility(R.id.total, View.VISIBLE)
             } else RemoteViews(pkg, R.layout.widget_day_square).apply {
                 setTextViewText(R.id.big, model.dayBig)
                 setTextViewText(R.id.unit, model.dayUnit ?: model.dayCaption.orEmpty())
                 val total = model.totalText
                 setTextViewText(R.id.totalLine, total?.let { "合計 $it" }.orEmpty())
-                if (!full) {
+                if (full) {
+                    // 合計の行と入れ替える。
+                    setViewVisibility(R.id.unit, View.VISIBLE)
+                    setup(R.id.totalLine)
+                } else {
                     padding(10)
                     hide(R.id.flame, R.id.totalLine)
+                    // 小さい表示の補足は単位の行だけ。
+                    setup(R.id.unit)
                 }
             }
             WidgetMode.NIGHT -> if (wide) RemoteViews(pkg, R.layout.widget_night_wide).apply {
@@ -188,15 +210,17 @@ internal object WidgetUpdater {
                 setTextViewText(R.id.time, model.nightTime.orEmpty())
                 setTextViewText(R.id.bedtime, model.bedtime?.let { "布団の目安 $it" }.orEmpty())
                 setTextViewText(R.id.streak, model.streakText.orEmpty())
-                if (!full) {
-                    padding(12)
-                    hide(R.id.streak)
-                }
+                if (!full) padding(12)
+                // 連続日数の場所に出す。起床時刻と布団の目安は残す。
+                setup(R.id.streak)
+                if (!full) hide(R.id.streak)
             } else RemoteViews(pkg, R.layout.widget_night_square).apply {
                 setTextViewText(R.id.title, model.nightTitle)
                 setTextViewText(R.id.time, model.nightTime.orEmpty())
                 setTextViewText(R.id.bedtime, model.bedtime?.let { "布団の目安 $it" }.orEmpty())
                 if (!full) padding(10)
+                // 起床時刻と布団の目安は隠せないので、月と見出しに入れ替える。
+                setup(R.id.moon, R.id.title)
             }
         }
         // 朝は朝のTODO、昼と夜はアプリ（ホーム）を開く。
