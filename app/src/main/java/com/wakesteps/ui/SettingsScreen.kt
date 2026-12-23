@@ -42,6 +42,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +51,7 @@ import com.wakesteps.AlarmSettings
 import com.wakesteps.AppUpdates
 import com.wakesteps.BuildConfig
 import com.wakesteps.PhoneUsage
+import com.wakesteps.PrepTime
 import com.wakesteps.Proposal
 import com.wakesteps.ProposalStatus
 import com.wakesteps.SettingRule
@@ -68,6 +71,9 @@ class SettingsActions(
     val onTestUrl: (String) -> Unit,
     val onCheckUpdate: () -> Unit,
     val onTheme: (ThemeMode) -> Unit,
+    val onNightEnabled: (Boolean) -> Unit,
+    /** 寝る準備と寝つきの時間の手動の分。null で自動に戻す。 */
+    val onPrep: (Int?) -> Unit,
     /** 玄関のコードとして読んだ形式と値を渡す（保存はハッシュだけ）。 */
     val onEntrance: (Int, String) -> Unit
 )
@@ -244,6 +250,28 @@ internal fun SettingsScreen(
             Text("夜のスマホ", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Panel(palette, Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("夜の声かけ", color = palette.text, fontSize = 15.sp)
+                            Text("スマホを置く目標の2時間前に、今夜の終わりの時刻を決める画面を出します。ロックはしません。",
+                                color = palette.muted, fontSize = 12.sp)
+                        }
+                        Switch(
+                            checked = ui.nightEnabled, onCheckedChange = actions.onNightEnabled,
+                            modifier = Modifier.semantics { contentDescription = "夜の声かけ" },
+                            colors = SwitchDefaults.colors(checkedTrackColor = palette.accent, checkedThumbColor = palette.onAccent)
+                        )
+                    }
+                    Divider(palette)
+                    Stepper("寝る準備と寝つき", ui.prepManual?.let { "${it}分" } ?: "自動", null, palette,
+                        { actions.onPrep(PrepTime.step(ui.prep, -1)) },
+                        { actions.onPrep(PrepTime.step(ui.prep, 1)) })
+                    if (ui.prepManual != null) TextButton(onClick = { actions.onPrep(null) }) {
+                        Text("自動に戻す", color = palette.highlight)
+                    }
+                    Divider(palette)
+                    Text("眠った時刻は、Google Play 開発者サービスの Sleep API（Android 10以降）の推定を使い、朝に直せます。録音はしません。",
+                        color = palette.muted, fontSize = 13.sp)
                     Text("画面が点いていてロックを解除している時間から、前の夜にスマホを最後に使った時刻を推定します。ロックを解除せずに時計や通知を見ただけの時間は数えません。画面を点けたまま眠ると、遅めの時刻になります。",
                         color = palette.muted, fontSize = 13.sp)
                     if (!PhoneUsage.supported) Text("Android 9以降で利用できます。", color = palette.muted, fontSize = 13.sp)

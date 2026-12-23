@@ -58,6 +58,8 @@ dependencies {
     implementation("com.google.mlkit:face-detection:16.1.7")
     // 玄関のコード（QR・バーコード）を読む。端末に同梱するモデルで、画像は保存しない。
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    // 眠った時刻の推定（Sleep API）。身体活動の許可だけを使い、録音はしない。
+    implementation("com.google.android.gms:play-services-location:21.4.0")
     // Android Studio のプレビュー用。debug ビルドだけに入れ、配布するアプリには含めない。
     debugImplementation("androidx.compose.ui:ui-tooling-preview")
     debugImplementation("androidx.compose.ui:ui-tooling")

@@ -19,7 +19,7 @@ import androidx.health.connect.client.HealthConnectClient
  */
 internal enum class Need(val label: String, val why: String, val how: String, val restrictable: Boolean = false) {
     NOTIFICATION("通知", "起床アラームと、外歩きの進みを知らせます", "出てきた確認で「許可」を選びます。"),
-    ACTIVITY("身体活動", "歩いているあいだ、歩数を数え続けます", "出てきた確認で「許可」を選びます。"),
+    ACTIVITY("身体活動", "歩いているあいだ歩数を数え続けます。眠った時刻の推定にも使います（録音はしません）", "出てきた確認で「許可」を選びます。"),
     CAMERA("カメラ", "鏡に映った顔で「顔を洗う」をチェックします。画像は保存しません", "出てきた確認で「アプリの使用時のみ」を選びます。"),
     HEALTH("Health Connect", "歩数と睡眠を読み、起床と外歩きを判定します", "「すべて許可」をオンにします。バックグラウンドと過去のデータも含みます。アプリの一覧が出たら WakeSteps を選び、追加のアクセスもオンにします。"),
     EXACT_ALARM("アラームとリマインダー", "設定した時刻ちょうどにアラームを鳴らします", "開いた画面でスイッチをオンにします。"),
@@ -32,7 +32,7 @@ internal enum class Need(val label: String, val why: String, val how: String, va
     ALARM_CHANNEL("通知の種類ごとの設定", "アラームと朝の確認の通知が、音とポップアップで確実に出るようにします",
         "開いた画面で通知をオンにし、「デフォルト」（音あり）を選んで「ポップアップ表示」もオンにします。"),
     FULL_SCREEN("全画面の通知", "ロック中でも、アラームと玄関のコードを読む画面を大きく出します", "開いた画面でスイッチをオンにします。"),
-    OVERLAY("他のアプリの上に表示", "画面を点けたときに、朝の手順を出します", "開いた画面で WakeSteps を選び、スイッチをオンにします。", restrictable = true),
+    OVERLAY("他のアプリの上に表示", "画面を点けたときの朝の手順と、夜の声かけの画面を出します", "開いた画面で WakeSteps を選び、スイッチをオンにします。", restrictable = true),
     USAGE("使用状況へのアクセス", "画面のオン・オフとロック・解除の時刻だけを読み、前の夜に最後に使った時刻を推定します。どのアプリを使ったかは記録しません",
         "開いた画面で WakeSteps を選び、スイッチをオンにします。", restrictable = true),
     LIVE_UPDATE("ライブ通知", "鳴っている間の状態（歩数で止めるときは残り歩数）を、ロック画面とステータスバーに出し続けます", "開いた画面でスイッチをオンにします。"),
@@ -105,6 +105,8 @@ internal object Permissions {
         "gentle_check" to NotificationManager.IMPORTANCE_HIGH,
         "morning_prompt" to NotificationManager.IMPORTANCE_MIN,
         "morning_walk" to NotificationManager.IMPORTANCE_MIN,
+        "night_watch" to NotificationManager.IMPORTANCE_MIN,
+        "night_prompt" to NotificationManager.IMPORTANCE_MIN,
         "coach" to NotificationManager.IMPORTANCE_MIN,
         "gym" to NotificationManager.IMPORTANCE_MIN
     )

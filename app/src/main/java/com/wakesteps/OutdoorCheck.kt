@@ -101,6 +101,7 @@ internal object OutdoorCheck {
     /** 正午の見直し：起床時刻の自動調整、スマホの目標、二度寝の自己申告。 */
     private fun noonReview(context: Context) {
         PhoneUsage.backfill(context)
+        SleepLog(context).finalizeNights()
         val repository = WakeRepository(context)
         repository.noonReview()?.let { notifyCoach(context, ADVANCE_NOTIFICATION, Coach.advancedText(it)) }
         val store = WakeStore(context)

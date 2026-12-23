@@ -187,7 +187,7 @@ private fun StatsRow(ui: HomeUi, palette: Palette) {
 @Composable
 fun HomeScreen(
     ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, onMorning: (() -> Unit)? = null,
-    onSleptAgain: ((Boolean) -> Unit)? = null
+    onSleptAgain: ((Boolean) -> Unit)? = null, onSleepAnswer: ((com.wakesteps.SleepAnswer) -> Unit)? = null
 ) {
     val palette = LocalPalette.current
     Box(Modifier.fillMaxSize().background(palette.background)) {
@@ -199,7 +199,7 @@ fun HomeScreen(
                     top = { TopBar(ui, palette) },
                     flame = { StreakFlame(palette, it) },
                     text = { StreakText(ui, palette) },
-                    cards = { HomeCards(ui, recent, onSettings, palette, onMorning, onSleptAgain) }
+                    cards = { HomeCards(ui, recent, onSettings, palette, onMorning, onSleptAgain, onSleepAnswer) }
                 )
             }
         }
@@ -209,7 +209,7 @@ fun HomeScreen(
 @Composable
 private fun HomeCards(
     ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, palette: Palette, onMorning: (() -> Unit)?,
-    onSleptAgain: ((Boolean) -> Unit)?
+    onSleptAgain: ((Boolean) -> Unit)?, onSleepAnswer: ((com.wakesteps.SleepAnswer) -> Unit)?
 ) {
     val day = isDaytime(ui)
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -219,8 +219,11 @@ private fun HomeCards(
                 Text(com.wakesteps.Coach.MORNING_HEADLINE, fontWeight = FontWeight.Bold)
             }
         }
+        // 眠った時刻の質問（18時まで）。問いのカードは一度に1つだけにして、二度寝の自己申告はそのあとに出す。
+        val sleepQuestion = ui.sleepQuestion.takeIf { onSleepAnswer != null }
+        if (sleepQuestion != null) SleepQuestionCard(sleepQuestion, palette) { onSleepAnswer?.invoke(it) }
         // 正午以降、答えるまで出す自己申告。
-        if (ui.sleptAsk && onSleptAgain != null) {
+        if (sleepQuestion == null && ui.sleptAsk && onSleptAgain != null) {
             Panel(palette, Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(com.wakesteps.Coach.SLEPT_TITLE, color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -591,7 +594,9 @@ private fun CelebrateTile(label: String, value: String, modifier: Modifier) {
 
 /** ⑤ 失敗した朝。正午までのリカバリー散歩。 */
 @Composable
-fun RecoveryScreen(ui: HomeUi, outdoorMinutes: Int, onSleepiness: (Int) -> Unit) {
+fun RecoveryScreen(
+    ui: HomeUi, outdoorMinutes: Int, onSleepiness: (Int) -> Unit, onSleepAnswer: (com.wakesteps.SleepAnswer) -> Unit = {}
+) {
     val palette = RecoveryPalette
     val target = ui.phase?.target ?: ui.settings.outdoorMin
     val noon = ui.now.toLocalDate().atTime(com.wakesteps.RECOVERY_DEADLINE).atZone(ui.now.zone)
@@ -625,7 +630,9 @@ fun RecoveryScreen(ui: HomeUi, outdoorMinutes: Int, onSleepiness: (Int) -> Unit)
                     color = palette.muted, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
             }
         }
+        // 眠気に答えたあと、同じ場所に眠った時刻を1問だけ聞く。
         if (ui.today != null && ui.today.sleepiness == null) SleepinessCard(palette, onSleepiness)
+        else if (ui.today != null) ui.sleepQuestion?.let { SleepQuestionCard(it, palette, onSleepAnswer) }
         Text("日の当たる道を選ぶと、体内時計にもよく効きます", color = palette.muted, fontSize = 13.sp,
             textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     }

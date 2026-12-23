@@ -138,6 +138,21 @@ object Coach {
     const val SLEPT_YES = "はい"
     const val SLEPT_NO = "いいえ"
 
+    /** 夜の声かけ。終わりの声かけは、時刻や回数を出さない。 */
+    const val NIGHT_ASK_QUESTION = "今夜は、あとどのくらい自由に過ごす？"
+    const val NIGHT_STOP_QUESTION = "ここで終わりにする？"
+    const val NIGHT_QUIT = "やめて寝る"
+    const val NIGHT_EXTEND = "あと15分"
+    const val NIGHT_GOODNIGHT = "おやすみなさい"
+    const val NIGHT_RESIDENT_TITLE = "夜の声かけ"
+    const val NIGHT_RESIDENT_BODY = "終わりの時刻に、画面で声をかけます。"
+
+    /** 朝の1問：眠った時刻。 */
+    fun sleepEstimate(down: String, asleep: String) = "$down にスマホを置いて、$asleep ごろに眠ったようです。合っていますか？"
+    fun sleepAsk(down: String) = "$down にスマホを置いたようです。何時ごろに眠りましたか？"
+    const val SLEEP_DECIDE = "決定"
+    const val SLEEP_UNKNOWN = "分からない"
+
     /** 起床時刻を自動で早めたときの通知。 */
     fun advancedText(time: LocalTime): Pair<String, String> =
         "明日の起床は ${"%d:%02d".format(time.hour, time.minute)}" to "最近の睡眠と起床が安定していたので、15分だけ早めました。設定で戻せます。"

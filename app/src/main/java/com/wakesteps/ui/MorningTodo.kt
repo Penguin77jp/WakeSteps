@@ -91,6 +91,7 @@ import com.wakesteps.MorningFlow
 import com.wakesteps.MorningRoutine
 import com.wakesteps.MorningService
 import com.wakesteps.MorningStep
+import com.wakesteps.SleepLog
 import com.wakesteps.WakeRepository
 import com.wakesteps.WakeStore
 import com.wakesteps.WidgetUpdater
@@ -241,6 +242,16 @@ fun MorningTodo(onClose: () -> Unit, onEnd: () -> Unit) {
                                     MorningFlow.answer(context)
                                     repository.recordSleepiness(LocalDate.now(), it)
                                     tick++
+                                } else {
+                                    // 眠気に答えたあと、同じ場所に眠った時刻を1問だけ聞く。
+                                    val log = remember { SleepLog(context) }
+                                    remember(tick) { log.question() }?.let { question ->
+                                        SleepQuestionCard(question, DayPalette) {
+                                            MorningFlow.answer(context)
+                                            log.answer(question, it)
+                                            tick++
+                                        }
+                                    }
                                 }
                             }
                         }

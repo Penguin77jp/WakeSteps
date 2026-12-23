@@ -66,6 +66,7 @@ internal object WakeSync {
             File(context.filesDir, "touch_log.txt").delete()
             HealthBackfill(context).run()
             PhoneUsage.backfill(context)
+            SleepLog(context).finalizeNights()
             val repository = WakeRepository(context)
             repository.proposalHistory()
             val url = WakeStore(context).sheetUrl

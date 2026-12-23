@@ -26,6 +26,8 @@ private const val ACTION_RESUME = "com.wakesteps.RESUME"
 private const val ACTION_OUTDOOR = "com.wakesteps.OUTDOOR"
 private const val ACTION_NOON = "com.wakesteps.NOON"
 private const val ACTION_CONFIRM = "com.wakesteps.CONFIRM"
+private const val ACTION_NIGHT = "com.wakesteps.NIGHT"
+private const val ACTION_NIGHT_END = "com.wakesteps.NIGHT_END"
 internal const val ACTION_AWAKE = "com.wakesteps.AWAKE"
 internal const val ACTION_SLEPT_YES = "com.wakesteps.SLEPT_YES"
 internal const val ACTION_SLEPT_NO = "com.wakesteps.SLEPT_NO"
@@ -60,7 +62,18 @@ class AlarmSchedule(private val context: Context) {
     }
 
     fun reschedule(settings: AlarmSettings): Boolean =
-        (scheduleDaily(settings) && scheduleBedtime(settings)).also { if (it) scheduleNoon() }
+        (scheduleDaily(settings) && scheduleBedtime(settings)).also {
+            if (it) {
+                scheduleNoon()
+                scheduleNight(settings)
+            }
+        }
+
+    /** 次の夜の決める画面の時刻に、夜の見守りを始める。 */
+    fun scheduleNight(settings: AlarmSettings) {
+        val at = Night.nextAsk(settings, ZonedDateTime.now()).toEpochMilli()
+        if (schedule(ACTION_NIGHT, at)) store.recordNight(at)
+    }
 
     /** 毎日正午：リカバリー散歩の締め切り。 */
     fun scheduleNoon() {
@@ -68,6 +81,11 @@ class AlarmSchedule(private val context: Context) {
         var at = now.with(RECOVERY_DEADLINE)
         if (!at.isAfter(now)) at = at.plusDays(1)
         schedule(ACTION_NOON, at.toInstant().toEpochMilli())
+    }
+
+    /** 今夜の終わりに、夜の見守りを止める。 */
+    internal fun scheduleNightEnd(at: Instant) {
+        schedule(ACTION_NIGHT_END, at.toEpochMilli())
     }
 
     /**
@@ -91,7 +109,12 @@ class AlarmSchedule(private val context: Context) {
         cancel(ACTION_BEDTIME)
         cancel(ACTION_NOON)
         cancel(ACTION_OUTDOOR)
+        cancel(ACTION_NIGHT)
+        cancel(ACTION_NIGHT_END)
         cancelReminder()
+        store.recordNight(0)
+        NightService.stop(context)
+        SleepApi.unsubscribe(context)
         store.recordDaily(0)
         store.recordBedtime(0)
         store.clearConfirm()
@@ -109,6 +132,9 @@ class AlarmSchedule(private val context: Context) {
         }
         store.confirm?.let { if (pending(ACTION_CONFIRM) == null) scheduleConfirm(maxOf(it.fireAt, System.currentTimeMillis() + 1_000L)) }
         MorningService.sync(context)
+        if (store.nightAt == 0L || pending(ACTION_NIGHT) == null) scheduleNight(settings)
+        NightService.sync(context)
+        SleepApi.sync(context)
         store.session?.let { session ->
             if (pending(ACTION_REMINDER) == null) {
                 val remaining = session.reminderAt - System.currentTimeMillis()
@@ -141,7 +167,7 @@ class AlarmSchedule(private val context: Context) {
             val trigger = PendingIntent.getBroadcast(
                 context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            if (!alarmClock && (action == ACTION_BEDTIME || action == ACTION_OUTDOOR || action == ACTION_NOON)) {
+            if (!alarmClock && (action == ACTION_BEDTIME || action == ACTION_OUTDOOR || action == ACTION_NOON || action == ACTION_NIGHT || action == ACTION_NIGHT_END)) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, trigger)
             } else {
                 alarms.setAlarmClock(AlarmManager.AlarmClockInfo(at, openApp(context)), trigger)
@@ -225,9 +251,18 @@ class AlarmReceiver : BroadcastReceiver() {
                 if (session != null) return
                 store.begin(settings, at, System.currentTimeMillis())
                 val started = store.session ?: return
+                // 起床のアラームが始まったら、その夜は終わり。
+                NightService.stop(context)
                 schedule.remindAfter(started, started.interval * 60_000L)
                 WakeService.refresh(context, started.id, firstRing = true)
             }
+            ACTION_NIGHT -> {
+                val at = intent.getLongExtra(TRIGGER_AT, 0)
+                if (at == 0L || at != store.nightAt) return
+                schedule.scheduleNight(settings)
+                NightService.sync(context)
+            }
+            ACTION_NIGHT_END -> NightService.sync(context)
             ACTION_REMINDER -> {
                 if (session == null || session.id != intent.getLongExtra(SESSION_ID, 0)) return
                 if (session.reminderAt != intent.getLongExtra(TRIGGER_AT, 0)) return
@@ -256,6 +291,8 @@ class AlarmReceiver : BroadcastReceiver() {
                     MorningFlow.postGentle(context, it)
                 }
                 MorningService.sync(context)
+                NightService.sync(context)
+                SleepApi.sync(context)
                 WidgetUpdater.update(context)
                 if (session != null) {
                     val rebooted = intent.action == Intent.ACTION_LOCKED_BOOT_COMPLETED

@@ -29,21 +29,21 @@ class GuideTest {
         assertTrue(WakeSheet.fillGuide(asset, url).length < 50_000)
     }
 
-    @Test fun guideDescribesExactlyTheSeventeenSheetColumns() {
+    @Test fun guideDescribesExactlyTheSheetColumns() {
         val table = asset.lineSequence().dropWhile { !it.startsWith("| 列 |") }.drop(2)
             .takeWhile { it.startsWith("|") }.map { it.split("|")[1].trim().trim('`') }.toList()
         assertEquals(SheetLog.COLUMNS, table)
         listOf(
             "outdoor_goal", "total_success", "stumble_", "other_exercise_min", "steps_day", "week_active_min",
             "gym_count", "gym_end", "step_goal", "minutes_to_goal", "alarm_started_at", "freeze_used",
-            "sleep_start", "steps_60min", "day_type", "source="
+            "sleep_start", "steps_60min", "day_type", "source=", "ring_count", "gym_start"
         ).forEach { assertFalse("$it は log にない列です", asset.contains(it)) }
         assertFalse(Regex("\\brest_day\\b").containsMatchIn(asset))
         assertFalse(asset.contains("休止"))
     }
 
     @Test fun guideReflectsTheCurrentBehaviour() {
-        assertTrue(asset.lineSequence().first().trim() == "guide_version: 5")
+        assertTrue(asset.lineSequence().first().trim() == "guide_version: 6")
         assertTrue(asset.contains("05:00〜11:00"))
         assertTrue(asset.contains("睡眠の余裕"))
         assertTrue(asset.contains("phone_last_use"))

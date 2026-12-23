@@ -213,6 +213,40 @@ class WakeStore(context: Context) {
         preferences.edit().putString("sheet_url", url.trim()).apply()
     }
 
+    /** 夜の声かけ（初期値はオン）。健康ルールの履歴には残さない。 */
+    var nightEnabled: Boolean
+        get() = preferences.getBoolean("night_enabled", true)
+        set(value) { preferences.edit().putBoolean("night_enabled", value).apply() }
+
+    /** 寝る準備と寝つきの時間を手動で決めたときの分。null なら自動。 */
+    var prepManual: Int?
+        get() = preferences.getInt("prep_manual", 0).takeIf { it > 0 }
+        set(value) {
+            preferences.edit().putInt("prep_manual", value?.coerceIn(PrepTime.MANUAL_MIN, PrepTime.MANUAL_MAX) ?: 0).apply()
+        }
+
+    /** 夜の記録（起床の日付ごと、60日分）。起床の記録とは別に持つ。 */
+    internal val nights: Map<LocalDate, NightRecord>
+        get() = readArray("nights").objects()
+            .mapNotNull { runCatching { NightRecord.fromJson(it) }.getOrNull() }.associateBy { it.date }
+
+    internal fun night(date: LocalDate): NightRecord = nights[date] ?: NightRecord(date)
+
+    internal fun updateNight(date: LocalDate, change: (NightRecord) -> NightRecord) = locked {
+        val all = nights.toMutableMap()
+        val old = all[date]
+        val new = change(old ?: NightRecord(date))
+        if (new == old) return@locked
+        all[date] = new
+        preferences.edit().putString("nights", JSONArray(NightRecord.pruned(all.values).map { it.toJson() }).toString()).persist()
+    }
+
+    val nightAt get() = preferences.getLong("night_at", 0)
+
+    fun recordNight(at: Long) {
+        preferences.edit().putLong("night_at", at).apply()
+    }
+
     val dailyAt get() = preferences.getLong("daily_at", 0)
     val bedtimeAt get() = preferences.getLong("bedtime_at", 0)
     val completed get() = preferences.getBoolean("completed", false)

@@ -13,9 +13,9 @@
 const SHEETS = {
   settings: ['key', 'value', 'min', 'max', 'step_limit', 'rationale'],
   proposals: ['id', 'created_at', 'proposer', 'key', 'value', 'reason', 'status', 'decided_at', 'result_reason', 'old_value'],
-  log: ['date', 'phone_last_use', 'scheduled_wake', 'goal_reached_at', 'ring_count', 'wake_method',
-    'second_sleep_alarms', 'slept_again', 'outdoor_minutes', 'success', 'recovery_walk', 'streak',
-    'sleepiness', 'active_min', 'gym_min', 'gym_start', 'week_mode'],
+  log: ['date', 'stop_plan', 'stop_pressed', 'extensions', 'phone_last_use', 'asleep_at', 'asleep_source', 'sleep_min',
+    'scheduled_wake', 'goal_reached_at', 'wake_method', 'second_sleep_alarms', 'slept_again', 'sleepiness',
+    'outdoor_minutes', 'success', 'recovery_walk', 'streak', 'active_min', 'gym_min', 'week_mode'],
   guide: ['guide'],
 };
 const MAX_TEXT = 500;
@@ -142,7 +142,7 @@ function upsertRows(name, keyName, list) {
   });
 }
 
-// ---- log タブの列の移行（17列へ） ----
+// ---- log タブの列の移行（21列へ） ----
 // データは列の位置で読むので、見出しを変えるだけでは既存の行がずれる。
 // 見出しが違うときだけ、先にタブを丸ごと複製して退避し、列名で対応づけて行を組み直す。
 // 組み直した行は1回の書き込みで置き、あとから古い列を消す。途中で止まっても、
@@ -162,7 +162,7 @@ function convertLog(oldHeader, oldRows, header) {
   const index = {};
   oldHeader.forEach((name, i) => { if (name && !(name in index)) index[name] = i; });
   const pick = (row, name) => (name in index ? cellText(row[index[name]]) : '');
-  const timeColumns = ['phone_last_use', 'goal_reached_at', 'gym_start'];
+  const timeColumns = ['stop_plan', 'stop_pressed', 'phone_last_use', 'asleep_at', 'goal_reached_at'];
   return oldRows.map(row => header.map(name => {
     if (name === 'wake_method') {
       const method = pick(row, name);

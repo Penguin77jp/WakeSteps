@@ -44,15 +44,15 @@
 
 ## log タブの列
 
-`log` タブは次の17列だけです（この順）。時刻（`phone_last_use`、`goal_reached_at`、`gym_start`）は端末の現地時刻の `HH:mm` で入ります。
+`log` タブは次の21列だけです（この順。夜から翌日へ時間の順）。`date` は起床の日です。時刻（`stop_plan`、`stop_pressed`、`phone_last_use`、`asleep_at`、`goal_reached_at`）は端末の現地時刻の `HH:mm` で入ります。
 
-`date`、`phone_last_use`、`scheduled_wake`、`goal_reached_at`、`ring_count`、`wake_method`（`qr` / `fallback` / `rest` / `steps`）、`second_sleep_alarms`、`slept_again`、`outdoor_minutes`、`success`、`recovery_walk`、`streak`、`sleepiness`、`active_min`、`gym_min`、`gym_start`、`week_mode`
+`date`、`stop_plan`、`stop_pressed`、`extensions`、`phone_last_use`、`asleep_at`、`asleep_source`（`confirmed` / `corrected` / `manual` / `estimated`）、`sleep_min`、`scheduled_wake`、`goal_reached_at`、`wake_method`（`qr` / `fallback` / `rest` / `steps`）、`second_sleep_alarms`、`slept_again`、`sleepiness`、`outdoor_minutes`、`success`、`recovery_walk`、`streak`、`active_min`、`gym_min`、`week_mode`
 
 `settings` タブには読み取り専用の `phone_target`（夜にスマホを置く目標の時刻、`HH:mm`）が入ります。
 
 ### 古い列からの移行
 
-更新した Code.gs をデプロイすると、次にシートへ書き込む・読み取るときに、`log` タブの見出しが上の17列と違えば自動で移行します。
+更新した Code.gs をデプロイすると、次にシートへ書き込む・読み取るときに、`log` タブの見出しが上の21列と違えば自動で移行します。
 
 - 先に `log` タブを丸ごと複製して `log_backup`（あれば `log_backup_2` …）として残します。中身が同じ退避がすでにあれば増やしません。
 - 列の名前で対応づけて行を組み直します。`wake_method` は、古い行で `goal_reached_at` があれば `steps` にします。ISO 形式（UTC）の時刻は Asia/Tokyo の `HH:mm` にします。使わなくなった列は消します。

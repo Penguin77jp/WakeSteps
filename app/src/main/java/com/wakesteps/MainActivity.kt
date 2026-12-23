@@ -195,18 +195,19 @@ class MainActivity : ComponentActivity() {
                         when (tab) {
                             Tab.HOME -> when (screen) {
                                 // 朝の外歩き中は朝のTODOと同じ画面。「閉じる」でホームへ、ホームから戻れる。
-                                Screen.MORNING -> if (morningClosed) HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain, onMorning = {
+                                Screen.MORNING -> if (morningClosed) HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain, onSleepAnswer = { answerSleep(state, it) }, onMorning = {
                                     morningClosed = false
                                 }) else MorningTodo(onClose = {
                                     MorningLauncher.dismissed(this@MainActivity)
                                     morningClosed = true
                                 }, onEnd = ::refreshState)
-                                Screen.RECOVERY -> RecoveryScreen(state, outdoorMinutes, ::recordSleepiness)
+                                Screen.RECOVERY -> RecoveryScreen(state, outdoorMinutes, ::recordSleepiness) { answerSleep(state, it) }
                                 Screen.CELEBRATE -> CelebrateScreen(state) {
                                     store.preferences.edit().putString("celebrated_date", state.now.toLocalDate().toString()).apply()
                                     refreshState()
                                 }
-                                else -> HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain)
+                                else -> HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain,
+                                    onSleepAnswer = { answerSleep(state, it) })
                             }
                             Tab.EXERCISE -> ExerciseScreen(exercise, ExerciseActions(
                                 onStart = {
@@ -245,6 +246,8 @@ class MainActivity : ComponentActivity() {
                                     theme = mode
                                     store.preferences.edit().putString("theme_mode", mode.name).apply()
                                 },
+                                onNightEnabled = { repository.nightEnabled = it; refreshState() },
+                                onPrep = { repository.prepManual = it; refreshState() },
                                 onEntrance = { format, value ->
                                     store.entranceHash = EntranceCode.hash(format, value)
                                     Toast.makeText(this@MainActivity, "玄関のコードを登録しました。", Toast.LENGTH_SHORT).show()
@@ -468,6 +471,13 @@ class MainActivity : ComponentActivity() {
 
     private fun answerSleptAgain(value: Boolean) {
         repository.recordSleptAgain(LocalDate.now(), value)
+        refreshState()
+    }
+
+    private fun answerSleep(state: HomeUi, answer: SleepAnswer) {
+        val question = state.sleepQuestion ?: return
+        MorningFlow.answer(this)
+        repository.answerSleep(question, answer)
         refreshState()
     }
 

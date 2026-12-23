@@ -215,12 +215,9 @@ internal object MorningLauncher {
         val store = WakeStore(context)
         val now = Instant.now()
         val phase = store.outdoorPhase
-        val audio = context.getSystemService(AudioManager::class.java)
-        val inCall = audio.mode == AudioManager.MODE_IN_CALL || audio.mode == AudioManager.MODE_IN_COMMUNICATION ||
-            audio.mode == AudioManager.MODE_RINGTONE
         val show = MorningRoutine.shouldShow(
             phaseActive = WidgetRules.phaseActive(phase, now.atZone(ZoneId.systemDefault())),
-            ringing = store.session != null, inCall = inCall, shownThisScreenOn = shownThisScreenOn && !again,
+            ringing = store.session != null, inCall = inCall(context), shownThisScreenOn = shownThisScreenOn && !again,
             dismissedAt = store.morningDismissedAt, now = now, gentlePending = store.confirm != null,
             indoorDone = MorningRoutine.indoorDone(store.checklist),
             walking = store.walkingUntil?.let { now < it } == true
@@ -255,6 +252,13 @@ internal object MorningLauncher {
             .setAutoCancel(true)
             .build())
     }
+}
+
+/** 通話・着信中か。朝の画面も夜の画面も、この間は出さない。 */
+internal fun inCall(context: Context): Boolean {
+    val mode = context.getSystemService(AudioManager::class.java).mode
+    return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION ||
+        mode == AudioManager.MODE_RINGTONE
 }
 
 internal fun todoIntent(context: Context): PendingIntent = PendingIntent.getActivity(
@@ -307,7 +311,8 @@ class MorningService : Service() {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             }
-            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, RECEIVER_NOT_EXPORTED)
+            // USER_PRESENT はシステムUI（別の uid）が送るので、NOT_EXPORTED では届かない。どれも保護されたブロードキャスト。
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(screen, filter, RECEIVER_EXPORTED)
             else registerReceiver(screen, filter)
             receiverRegistered = true
         }

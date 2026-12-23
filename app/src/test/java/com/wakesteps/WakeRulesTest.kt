@@ -191,17 +191,20 @@ class WakeRulesTest {
     }
 
     // ---- シートの行 ----
-    @Test fun sheetRowHasExactlySeventeenColumnsWithLocalClockTimes() {
+    @Test fun sheetRowHasExactlyTheTwentyOneColumnsWithLocalClockTimes() {
         val day = night(LocalDate.parse("2026-12-10"), 7.0).copy(
             source = "app", success = true, streak = 3, sleepiness = 2, outdoorMinutes = 12, ringCount = 2,
             recoveryWalk = null, stepGoal = 30, steps60min = 4000, sleepStart = Instant.EPOCH, freezeUsed = true
         )
-        val row = SheetLog.row(day, 31, 45L, Instant.parse("2026-12-10T08:30:00Z"), "normal", zone)
+        val row = SheetLog.row(day, null, 31, 45L, "normal", zone)
         assertEquals(SheetLog.COLUMNS.toSet(), row.keys().asSequence().toSet())
-        assertEquals(17, SheetLog.COLUMNS.size)
+        assertEquals(21, SheetLog.COLUMNS.size)
+        assertEquals(SheetLog.COLUMNS.size, SheetLog.COLUMNS.toSet().size)
         assertEquals("10:10", row.getString("goal_reached_at"))
         assertEquals("03:00", row.getString("phone_last_use"))
-        assertEquals("17:30", row.getString("gym_start"))
+        assertFalse(row.has("gym_start"))
+        assertFalse(row.has("ring_count"))
+        assertTrue(row.isNull("sleep_min"))
         assertEquals("10:00", row.getString("scheduled_wake"))
         assertEquals("qr", row.getString("wake_method"))
         assertTrue(row.isNull("slept_again"))

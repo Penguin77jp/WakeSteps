@@ -113,6 +113,26 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
     /** 直近7日の、スマホを最後に使ってから起きるまでの中央値（分）。3夜分に満たなければ null。 */
     fun sleepMedian(): Long? = SleepOpportunity.median(store.locked { store.records.values }, now().toLocalDate(), now().zone)
 
+    /** まだ答えていない、眠った時刻の質問。 */
+    internal fun sleepQuestion(now: ZonedDateTime): SleepQuestion? = SleepLog(context).question(now)
+
+    internal fun answerSleep(question: SleepQuestion, answer: SleepAnswer) = SleepLog(context).answer(question, answer)
+
+    /** 夜の声かけのオン・オフ。アプリの設定なので、すぐに反映し、健康ルールの履歴には残さない。 */
+    var nightEnabled: Boolean
+        get() = store.nightEnabled
+        set(value) {
+            store.nightEnabled = value
+            NightService.sync(context)
+        }
+
+    /** 寝る準備と寝つきの時間の手動の値。null なら自動。 */
+    var prepManual: Int?
+        get() = store.prepManual
+        set(value) { store.prepManual = value }
+
+    fun prep(): Int = SleepLog(context).prep()
+
     /** 自動調整の最後の結果（設定画面だけに出す）。 */
     fun advanceNote(): String? = store.advanceResult?.split("|", limit = 3)?.takeIf { it.size == 3 }?.let { (date, kind, reason) ->
         val d = LocalDate.parse(date)
@@ -183,7 +203,11 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
         }
         val next = PhoneTarget.next(current.phoneLead, current.sleepWindow, nights)
         store.savePhoneLead(next, today)
-        if (next != current.phoneLead && current.enabled) AlarmSchedule(context).scheduleBedtime(settings)
+        if (next != current.phoneLead && current.enabled) {
+            val schedule = AlarmSchedule(context)
+            schedule.scheduleBedtime(settings)
+            schedule.scheduleNight(settings)
+        }
     }
 
     /** 日付の眠気（1〜5）を記録する。起床記録がまだない日にも入力できる。 */
@@ -294,15 +318,16 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
         val exercise = sheetActivityDays(activity, today, now.zone)
         val gym = activity.sessions.groupBy { it.start.atZone(now.zone).toLocalDate() }
         val activitySettings = ActivityStore(context)
-        val dates = records.keys + activity.walk.keys + activity.steps.keys + gym.keys
+        val nights = store.nights
+        val dates = records.keys + activity.walk.keys + activity.steps.keys + gym.keys + nights.keys.filter { it <= today }
         val log = dates.sortedDescending().map { date ->
             val sessions = gym[date].orEmpty()
             val day = records[date] ?: DayRecord(date)
             SheetLog.row(
                 day,
+                night = nights[date],
                 activeMin = exercise[date]?.activeMin,
                 gymMin = if (date <= today) sessions.sumOf { it.minutes } else null,
-                gymStart = if (date <= today) sessions.minOfOrNull { it.start } else null,
                 weekMode = exercise[date]?.let { activitySettings.mode(ActivityRules.monday(date)).name.lowercase() },
                 zone = now.zone
             )
@@ -322,6 +347,9 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
                 store.clearSession()
                 context.stopService(android.content.Intent(context, WakeService::class.java))
             }
+        } else {
+            NightService.sync(context)
+            SleepApi.sync(context)
         }
         WidgetUpdater.update(context)
         return ChangeResult.Applied

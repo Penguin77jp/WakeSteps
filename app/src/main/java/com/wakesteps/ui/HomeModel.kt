@@ -42,7 +42,14 @@ data class HomeUi(
     /** 正午以降で、二度寝の自己申告に答えていない。 */
     val sleptAsk: Boolean = false,
     /** 起床の自動調整の最後の結果。設定画面にだけ出す。 */
-    val advanceNote: String? = null
+    val advanceNote: String? = null,
+    /** まだ答えていない、眠った時刻の質問（18時まで）。 */
+    val sleepQuestion: com.wakesteps.SleepQuestion? = null,
+    val nightEnabled: Boolean = true,
+    /** 寝る準備と寝つきの時間の手動の値。null なら自動。 */
+    val prepManual: Int? = null,
+    /** いま使っている寝る準備と寝つきの時間。 */
+    val prep: Int = 30
 )
 
 data class Stats(val lightDaysThisMonth: Int, val totalOutdoorMin: Int, val wakeSpreadMin: Int?)
@@ -91,7 +98,11 @@ fun loadHome(repository: WakeRepository, zone: ZoneId = ZoneId.systemDefault()):
         latestPhoneUse = records.mapNotNull { it.phoneLastUse }.maxOrNull(),
         shortSleep = com.wakesteps.SleepOpportunity.short(repository.sleepMedian()),
         sleptAsk = repository.sleptAgainDue(),
-        advanceNote = repository.advanceNote()
+        advanceNote = repository.advanceNote(),
+        sleepQuestion = repository.sleepQuestion(now),
+        nightEnabled = repository.nightEnabled,
+        prepManual = repository.prepManual,
+        prep = repository.prep()
     )
 }
 

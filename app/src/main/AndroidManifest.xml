@@ -90,6 +90,15 @@
             android:showWhenLocked="true"
             android:taskAffinity="" />
 
+        <!-- 夜の決める画面と終わりの声かけ。ロック画面の上には出さず、画面も点けない。 -->
+        <activity
+            android:name=".NightActivity"
+            android:theme="@android:style/Theme.Material.NoActionBar"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity="" />
+
         <activity android:name=".HealthPermissionsActivity" android:exported="true">
             <intent-filter>
                 <action android:name="androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE" />
@@ -138,6 +147,25 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="morning_walk_progress_and_gentle_wake_check" />
         </service>
+
+        <!-- 決める画面の時刻から夜の終わりまで動き、画面オンとロック解除を受けて夜の声かけを出す。 -->
+        <service
+            android:name=".NightService"
+            android:directBootAware="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="user_chosen_bedtime_prompt_on_phone_use" />
+        </service>
+
+        <!-- Sleep API の出来事を受ける。再起動のロック解除後とアプリの更新で登録し直す。 -->
+        <receiver android:name=".SleepReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <!-- ML Kit の利用統計の送信を止める。 -->
         <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
