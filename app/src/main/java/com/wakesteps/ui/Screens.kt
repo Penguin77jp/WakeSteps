@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -72,11 +73,11 @@ import kotlin.math.max
 private val bigNumber = 80.sp
 
 @Composable
-private fun ScreenBox(palette: Palette, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+private fun ScreenBox(palette: Palette, content: @Composable ColumnScope.() -> Unit) {
     Box(Modifier.fillMaxSize().background(palette.background)) {
         Column(
             Modifier.fillMaxSize().safeDrawingPadding()
-                .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) { content() }
@@ -86,24 +87,33 @@ private fun ScreenBox(palette: Palette, scroll: Boolean = true, content: @Compos
 /** 炎の光の輪の大きさ（いちばん大きいとき）。炎の幅はこの 120/210。 */
 private val glowMax = 210.dp
 
+/** スクロールするときの光の輪の大きさ。理由や問いのカードが下に追いやられないように小さくする。 */
+private val glowScroll = 96.dp
+
+/** 炎と光の輪。幅は輪の 120/210。 */
 @Composable
-private fun StreakHero(ui: HomeUi, palette: Palette, glowSize: Dp = glowMax) {
+private fun StreakFlame(palette: Palette, glowSize: Dp) {
+    Box(contentAlignment = Alignment.Center) {
+        val t = rememberInfiniteTransition(label = "glow")
+        val glow by t.animateFloat(0.75f, 1f, infiniteRepeatable(tween(1500), RepeatMode.Reverse), label = "g")
+        Canvas(Modifier.size(glowSize)) {
+            drawCircle(
+                Brush.radialGradient(listOf(Color(0xFFFF7A2F).copy(alpha = 0.55f * glow), Color.Transparent)),
+                radius = size.minDimension / 2 * glow
+            )
+        }
+        Flame(width = glowSize * 120f / 210f, embers = glowSize >= 120.dp, dark = palette.dark)
+    }
+}
+
+/** 連続日数の数字、節目のバー、バッジの行。 */
+@Composable
+private fun StreakText(ui: HomeUi, palette: Palette) {
     val next = milestone(ui.streak)
     val span = next.next - next.previous
     val total = span.coerceAtMost(10)
     val filled = ((ui.streak - next.previous) * total) / span
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (glowSize >= 48.dp) Box(contentAlignment = Alignment.Center) {
-            val t = rememberInfiniteTransition(label = "glow")
-            val glow by t.animateFloat(0.75f, 1f, infiniteRepeatable(tween(1500), RepeatMode.Reverse), label = "g")
-            Canvas(Modifier.size(glowSize)) {
-                drawCircle(
-                    Brush.radialGradient(listOf(Color(0xFFFF7A2F).copy(alpha = 0.55f * glow), Color.Transparent)),
-                    radius = size.minDimension / 2 * glow
-                )
-            }
-            Flame(width = glowSize * 120f / 210f, embers = glowSize >= 120.dp, dark = palette.dark)
-        }
         Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("${ui.streak}", color = palette.text, fontSize = bigNumber, fontWeight = FontWeight.Bold, lineHeight = bigNumber)
             Text("日連続", color = palette.highlight, fontSize = 20.sp, fontWeight = FontWeight.Bold,
@@ -112,7 +122,45 @@ private fun StreakHero(ui: HomeUi, palette: Palette, glowSize: Dp = glowMax) {
         Spacer(Modifier.height(8.dp))
         MilestoneBar(filled, total, palette, Modifier.width(240.dp))
         Spacer(Modifier.height(8.dp))
-        Text("あと ${next.next - ui.streak}日 で「${next.label}」バッジ", color = palette.muted, fontSize = 13.sp)
+        Text("あと ${next.next - ui.streak}日 で「${next.label}」バッジ", color = palette.muted, fontSize = 13.sp,
+            textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * 日付・炎と連続日数・カードを縦に並べる。高さは実際に測る。
+ * 文字とカードが [viewport] に収まるなら、炎が残りの高さを使う（小さくなりすぎるときは出さない）。
+ * 収まらないときは、炎を [glowScroll] に小さくして全体を伸ばし、呼び出し側のスクロールに任せる。
+ */
+@Composable
+private fun HomeLayout(
+    viewport: Int, top: @Composable () -> Unit, flame: @Composable (Dp) -> Unit,
+    text: @Composable () -> Unit, cards: @Composable () -> Unit
+) {
+    SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val full = constraints.copy(minHeight = 0)
+        val head = subcompose("top", top).single().measure(full)
+        val words = subcompose("text", text).single().measure(full)
+        val body = subcompose("cards", cards).single().measure(full)
+        val gap = 16.dp.roundToPx()
+        val area = viewport - head.height - body.height - gap * 2
+        val fits = area >= words.height
+        val glow = if (fits) (area - words.height).toDp().coerceAtMost(glowMax) else glowScroll
+        val fire = if (glow >= 48.dp) subcompose("flame") { flame(glow) }.single().measure(loose) else null
+        val heroHeight = words.height + (fire?.height ?: 0)
+        val heroArea = if (fits) area else heroHeight
+        val bodyY = head.height + gap + heroArea + gap
+        layout(constraints.maxWidth, bodyY + body.height) {
+            head.placeRelative(0, 0)
+            var y = head.height + gap + (heroArea - heroHeight) / 2
+            fire?.let {
+                it.placeRelative((constraints.maxWidth - it.width) / 2, y)
+                y += it.height
+            }
+            words.placeRelative(0, y)
+            body.placeRelative(0, bodyY)
+        }
     }
 }
 
@@ -134,8 +182,7 @@ private fun StatsRow(ui: HomeUi, palette: Palette) {
 
 /**
  * ① ホーム。夜は明日に向けて、昼は今朝の結果を見せる。
- * スクロールせずに1画面に収める。炎の部分が残りの高さを使い、画面が低いときは炎を小さくする。
- * それでも収まらないほど低い画面や大きな文字設定では、炎を元の大きさに戻してスクロールにする。
+ * 1画面に収まるときは炎が残りの高さを使い、収まらないときはスクロールにする（[HomeLayout]）。
  */
 @Composable
 fun HomeScreen(
@@ -143,19 +190,18 @@ fun HomeScreen(
     onSleptAgain: ((Boolean) -> Unit)? = null
 ) {
     val palette = LocalPalette.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        // 理由のカードは行数が増えるので、1画面に押し込まずスクロールにする（連続日数の文字がつぶれるため）。
-        val fits = maxHeight >= 640.dp && LocalDensity.current.fontScale <= 1.3f && missedToday(ui) == null
-        ScreenBox(palette, scroll = !fits) {
-            TopBar(ui, palette)
-            if (fits) {
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                    // 数字・バッジの行のおおよその高さを除いた分を、炎に使う。
-                    val text = with(LocalDensity.current) { bigNumber.toDp() } + 56.dp
-                    StreakHero(ui, palette, (maxHeight - text).coerceIn(0.dp, glowMax))
-                }
-            } else StreakHero(ui, palette)
-            HomeCards(ui, recent, onSettings, palette, onMorning, onSleptAgain)
+    Box(Modifier.fillMaxSize().background(palette.background)) {
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            val viewport = with(LocalDensity.current) { constraints.maxHeight - 32.dp.roundToPx() }
+            Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 16.dp)) {
+                HomeLayout(
+                    viewport,
+                    top = { TopBar(ui, palette) },
+                    flame = { StreakFlame(palette, it) },
+                    text = { StreakText(ui, palette) },
+                    cards = { HomeCards(ui, recent, onSettings, palette, onMorning, onSleptAgain) }
+                )
+            }
         }
     }
 }

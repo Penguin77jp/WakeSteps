@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,8 +39,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.wakesteps.DayStatus
@@ -216,11 +221,18 @@ private fun DayDot(status: DayStatus, palette: Palette) {
 fun StatTile(value: String, label: String, palette: Palette, modifier: Modifier = Modifier) {
     Panel(palette, modifier) {
         Column(
-            Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 6.dp),
+            Modifier.fillMaxWidth().padding(vertical = 12.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(value, color = palette.highlight, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(label, color = palette.muted, fontSize = 11.sp)
+            // 1行に収まらない大きな文字設定では、折り返さずに縮める。
+            // 文字の種類や縮み方で3枚の高さが変わらないように、行の高さは固定する。
+            val density = LocalDensity.current
+            fun line(height: TextUnit) =
+                Modifier.height(with(density) { height.toDp() }).wrapContentHeight(Alignment.CenterVertically)
+            Text(value, modifier = line(32.sp), color = palette.highlight, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false,
+                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 22.sp))
+            Text(label, modifier = line(18.sp), color = palette.muted, maxLines = 1, softWrap = false,
+                autoSize = TextAutoSize.StepBased(minFontSize = 6.sp, maxFontSize = 11.sp, stepSize = 0.25.sp))
         }
     }
 }

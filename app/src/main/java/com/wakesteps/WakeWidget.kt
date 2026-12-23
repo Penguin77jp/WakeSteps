@@ -15,6 +15,8 @@ import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.util.SizeF
+import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import java.time.ZonedDateTime
 
@@ -77,21 +79,44 @@ internal object WidgetUpdater {
     }
 
     private fun views(context: Context, model: WidgetModel, options: Bundle): RemoteViews {
-        val square = build(context, model, wide = false)
-        val wide = build(context, model, wide = true)
+        val fontScale = context.resources.configuration.fontScale
         if (Build.VERSION.SDK_INT >= 31) {
-            return RemoteViews(mapOf(SizeF(110f, 110f) to square, SizeF(250f, 110f) to wide))
+            // 収まる大きさの中からいちばん近いものを、ランチャーが選ぶ。
+            return RemoteViews(listOf(false, true).flatMap { wide ->
+                val width = if (wide) WidgetSize.WIDE else WidgetSize.MIN
+                listOf(
+                    SizeF(width, WidgetSize.MIN) to build(context, model, wide, full = false),
+                    SizeF(width, WidgetSize.fullHeight(model.mode, wide, fontScale)) to build(context, model, wide, full = true)
+                )
+            }.toMap())
         }
-        val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-        return if (width >= 200) wide else square
+        fun pick(widthKey: String, heightKey: String): RemoteViews {
+            val wide = options.getInt(widthKey, 0) >= 200
+            return build(context, model, wide, WidgetSize.full(model.mode, wide, options.getInt(heightKey, 0), fontScale))
+        }
+        // 縦向きは最小の幅と最大の高さ、横向きは最大の幅と最小の高さになる。
+        return RemoteViews(
+            pick(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT),
+            pick(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+        )
     }
 
-    private fun build(context: Context, model: WidgetModel, wide: Boolean): RemoteViews {
+    /** [full] でないときは、高さが足りなくても切れないように大事な情報だけを出す。 */
+    private fun build(context: Context, model: WidgetModel, wide: Boolean, full: Boolean): RemoteViews {
         val pkg = context.packageName
+        fun RemoteViews.hide(vararg ids: Int) = ids.forEach { setViewVisibility(it, View.GONE) }
+        fun RemoteViews.padding(dp: Int) {
+            val px = (dp * context.resources.displayMetrics.density).toInt()
+            setViewPadding(R.id.widget_root, px, px, px, px)
+        }
         val views = when (model.mode) {
             WidgetMode.MORNING -> if (wide) RemoteViews(pkg, R.layout.widget_morning_wide).apply {
-                setTextViewText(R.id.title, Coach.MORNING_HEADLINE)
-                setTextViewText(R.id.sub, model.wokeAt?.let { "${WidgetRules.clock(it)} 起床" } ?: "")
+                setTextViewText(R.id.title, if (full) Coach.MORNING_HEADLINE else model.nextLabel)
+                setTextViewText(R.id.sub, model.morningSub)
+                if (!full) {
+                    setInt(R.id.title, "setMaxLines", 1)
+                    hide(R.id.sub, R.id.steps)
+                }
                 setTextViewText(R.id.big, "${model.minutes}")
                 setTextViewText(R.id.unit, "/ ${model.target}分")
                 setProgressBar(R.id.bar, 100, percent(model), false)
@@ -106,18 +131,28 @@ internal object WidgetUpdater {
                     setInt(icons[i], "setColorFilter", if (done) 0xFF2A1500.toInt() else 0xFF8A5A2B.toInt())
                     setTextViewText(labels[i], Coach.stepLabel(step))
                 }
-            } else RemoteViews(pkg, R.layout.widget_morning_square).apply {
+            } else if (full) RemoteViews(pkg, R.layout.widget_morning_square).apply {
                 setTextViewText(R.id.next, model.nextLabel)
                 setTextViewText(R.id.big, "${model.minutes}")
                 setTextViewText(R.id.unit, "/ ${model.target}分")
                 setImageViewBitmap(R.id.ring, ring(context, percent(model) / 100f))
+            } else RemoteViews(pkg, R.layout.widget_day_square).apply {
+                // リングは縮められないので、数字と次の手順の3行を昼の2x2の枠で出す。
+                setInt(R.id.widget_root, "setBackgroundResource", R.drawable.widget_bg_morning)
+                padding(10)
+                hide(R.id.flame)
+                setTextViewText(R.id.big, "${model.minutes}")
+                setTextViewTextSize(R.id.big, TypedValue.COMPLEX_UNIT_SP, 26f)
+                setTextViewText(R.id.unit, "/ ${model.target}分")
+                setTextColor(R.id.unit, 0xFF6B5A49.toInt())
+                setTextViewText(R.id.totalLine, model.nextLabel)
             }
             WidgetMode.DAY -> if (wide) RemoteViews(pkg, R.layout.widget_day_wide).apply {
                 setTextViewText(R.id.big, model.dayBig)
                 setTextViewText(R.id.unit, model.dayUnit.orEmpty())
-                setViewVisibility(R.id.unit, if (model.dayUnit == null) android.view.View.GONE else android.view.View.VISIBLE)
+                setViewVisibility(R.id.unit, if (model.dayUnit == null) View.GONE else View.VISIBLE)
                 val total = model.totalText
-                setViewVisibility(R.id.totalLabel, if (total == null) android.view.View.INVISIBLE else android.view.View.VISIBLE)
+                setViewVisibility(R.id.totalLabel, if (total == null) View.INVISIBLE else View.VISIBLE)
                 setTextViewText(R.id.total, total.orEmpty())
                 val dotIds = intArrayOf(R.id.dot0, R.id.dot1, R.id.dot2, R.id.dot3, R.id.dot4, R.id.dot5, R.id.dot6)
                 val dayIds = intArrayOf(R.id.day0, R.id.day1, R.id.day2, R.id.day3, R.id.day4, R.id.day5, R.id.day6)
@@ -132,21 +167,36 @@ internal object WidgetUpdater {
                 }
                 setTextViewText(R.id.walk, model.todayWalk.orEmpty())
                 setTextViewText(R.id.next, model.nextWakeLabel.orEmpty())
+                if (!full) {
+                    // 連続日数（か合計）と7つの丸だけにする。
+                    setTextViewTextSize(R.id.big, TypedValue.COMPLEX_UNIT_SP, 28f)
+                    padding(12)
+                    hide(R.id.totalLabel, R.id.total, R.id.walk, R.id.next, *dayIds)
+                }
             } else RemoteViews(pkg, R.layout.widget_day_square).apply {
                 setTextViewText(R.id.big, model.dayBig)
                 setTextViewText(R.id.unit, model.dayUnit ?: model.dayCaption.orEmpty())
                 val total = model.totalText
                 setTextViewText(R.id.totalLine, total?.let { "合計 $it" }.orEmpty())
+                if (!full) {
+                    padding(10)
+                    hide(R.id.flame, R.id.totalLine)
+                }
             }
             WidgetMode.NIGHT -> if (wide) RemoteViews(pkg, R.layout.widget_night_wide).apply {
                 setTextViewText(R.id.title, model.nightTitle)
                 setTextViewText(R.id.time, model.nightTime.orEmpty())
                 setTextViewText(R.id.bedtime, model.bedtime?.let { "布団の目安 $it" }.orEmpty())
                 setTextViewText(R.id.streak, model.streakText.orEmpty())
+                if (!full) {
+                    padding(12)
+                    hide(R.id.streak)
+                }
             } else RemoteViews(pkg, R.layout.widget_night_square).apply {
                 setTextViewText(R.id.title, model.nightTitle)
                 setTextViewText(R.id.time, model.nightTime.orEmpty())
                 setTextViewText(R.id.bedtime, model.bedtime?.let { "布団の目安 $it" }.orEmpty())
+                if (!full) padding(10)
             }
         }
         // 朝は朝のTODO、昼と夜はアプリ（ホーム）を開く。

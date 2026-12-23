@@ -44,6 +44,36 @@ class WidgetTest {
         assertEquals(LocalTime.of(7, 2), model.wokeAt)
     }
 
+    @Test fun morningSubShowsTheDeadlineUntilItPasses() {
+        assertEquals("8:30 までに歩き終えると達成", build(at(7, 20), phase()).morningSub)
+        assertEquals("8:30 までに歩き終えると達成", build(at(8, 30), phase()).morningSub)
+        assertEquals("7:02 起床", build(at(8, 31), phase()).morningSub)
+        assertEquals("", build(at(7, 20)).morningSub)
+    }
+
+    @Test fun morningDeadlineStopsAtNoon() {
+        val late = phase().copy(since = at(11, 5).toInstant(), scheduled = at(11).toInstant())
+        assertEquals("12:00 までに歩き終えると達成", build(at(11, 10), late).morningSub)
+        assertEquals(at(12), build(at(11, 10), late).nextSwitch)
+    }
+
+    @Test fun nextSwitchIncludesTheMorningDeadline() {
+        assertEquals(at(8, 30), build(at(7, 20), phase()).nextSwitch)
+        assertEquals(at(12), build(at(8, 31), phase()).nextSwitch)
+    }
+
+    @Test fun widgetShowsEverythingOnlyWhenItFits() {
+        for (mode in WidgetMode.entries) for (wide in listOf(false, true)) {
+            // 最小の高さでは、どの表示も小さいほうを使う。
+            assertFalse(WidgetSize.full(mode, wide, 110, 1f))
+            assertTrue(WidgetSize.full(mode, wide, 200, 1.3f))
+            val normal = WidgetSize.fullHeight(mode, wide, 1f)
+            assertTrue(WidgetSize.fullHeight(mode, wide, 1.3f) > normal)
+            assertTrue(WidgetSize.full(mode, wide, kotlin.math.ceil(normal).toInt(), 1f))
+            assertFalse(WidgetSize.full(mode, wide, normal.toInt() - 1, 1f))
+        }
+    }
+
     @Test fun morningShowsStepsAndTheNextOne() {
         val done = setOf(MorningStep.CURTAIN, MorningStep.FACE)
         val model = WidgetRules.build(at(7, 20), settings, phase(), 12, 48, week, null, settings.nextWake(at(7, 20)), done)

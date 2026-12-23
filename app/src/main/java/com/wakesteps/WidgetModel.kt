@@ -15,6 +15,8 @@ internal data class WidgetModel(
     val mode: WidgetMode,
     // 朝
     val wokeAt: LocalTime?,
+    /** 4x2 の見出しの下の行。達成の締め切り、過ぎたら起床時刻。 */
+    val morningSub: String,
     val minutes: Int,
     val target: Int,
     val done: Set<MorningStep>,
@@ -51,12 +53,13 @@ internal object WidgetRules {
     fun phaseActive(phase: OutdoorPhase?, now: ZonedDateTime): Boolean =
         phase != null && phase.date == now.toLocalDate() && now.toLocalTime() < NOON
 
-    /** 表示が変わりうる次の時刻：0時・起床時刻・正午（連続の確定）・18時。 */
-    fun nextSwitch(now: ZonedDateTime, wakeOf: (LocalDate) -> LocalTime): ZonedDateTime {
+    /** 表示が変わりうる次の時刻：0時・起床時刻・正午（連続の確定）・18時と、朝の締め切り [deadline]。 */
+    fun nextSwitch(now: ZonedDateTime, wakeOf: (LocalDate) -> LocalTime, deadline: ZonedDateTime? = null): ZonedDateTime {
         val today = now.toLocalDate()
-        return listOf(today, today.plusDays(1)).flatMap { date ->
+        val daily = listOf(today, today.plusDays(1)).flatMap { date ->
             listOf(LocalTime.MIDNIGHT, wakeOf(date), NOON, EVENING).map { date.atTime(it).atZone(now.zone) }
-        }.filter { it.isAfter(now) }.minBy { it.toInstant() }
+        }
+        return (daily + listOfNotNull(deadline)).filter { it.isAfter(now) }.minBy { it.toInstant() }
     }
 
     /** 昼の大きい数字。連続が1日以上なら連続日数、0なら合計日数を大きく出し「日連続」は出さない。 */
@@ -88,9 +91,14 @@ internal object WidgetRules {
         val mode = mode(now, settings.wakeTime(now.toLocalDate()), active)
         val (big, unit, caption) = dayHead(streak, total)
         val next = nextWake?.takeIf { settings.enabled }
+        val wokeAt = phase?.since?.atZone(now.zone)?.toLocalTime()
+        val deadline = phase?.takeIf { active }
+            ?.let { openDeadline(it.date, it.scheduled, now.zone, now.toInstant()) }?.atZone(now.zone)
         return WidgetModel(
             mode = mode,
-            wokeAt = phase?.since?.atZone(now.zone)?.toLocalTime(),
+            wokeAt = wokeAt,
+            morningSub = deadline?.let { Coach.deadlineText(it.toLocalTime()) }
+                ?: wokeAt?.let { "${clock(it)} 起床" }.orEmpty(),
             minutes = phase?.minutes ?: 0,
             target = phase?.target ?: settings.outdoorMin,
             done = done,
@@ -110,7 +118,33 @@ internal object WidgetRules {
             // 就寝の目安は、スマホを置く目標（起床 − 目標までの分数）。就寝リマインダーの30分後。
             bedtime = next?.let { clock(it.minusMinutes(settings.phoneLead.toLong()).toLocalTime()) },
             streakText = if (streak > 0) "${streak}日連続" else null,
-            nextSwitch = nextSwitch(now) { settings.wakeTime(it) }
+            nextSwitch = nextSwitch(now, { settings.wakeTime(it) }, deadline)
         )
     }
+}
+
+/**
+ * ウィジェットの大きさの選び方。高さが [fullHeight] に満たないときは、大事な情報だけの小さい表示にする。
+ * 小さい表示は最小の高さ（110dp）に収まる。
+ */
+internal object WidgetSize {
+    const val MIN = 110f
+    const val WIDE = 250f
+
+    /** 全部を切れずに出せる高さ（dp）。固定の部分に、文字の行（sp の約1.2倍 × 文字の大きさの設定）を足した値。 */
+    fun fullHeight(mode: WidgetMode, wide: Boolean, fontScale: Float): Float {
+        fun line(sp: Int) = sp * 1.2f * fontScale
+        return when (mode) {
+            WidgetMode.MORNING ->
+                if (wide) 32 + maxOf(44f, line(32)) + 18 + 8 + 32 + line(11) + 6
+                else 32 + 92 + 4 + line(12) + 4
+            WidgetMode.DAY ->
+                if (wide) 32 + line(38) + 22 + line(11) + line(12) + 6
+                else 32 + 34 + line(34) + line(13) + line(12) + 8
+            WidgetMode.NIGHT -> 90 + line(14) + line(12)
+        }
+    }
+
+    fun full(mode: WidgetMode, wide: Boolean, heightDp: Int, fontScale: Float): Boolean =
+        heightDp >= fullHeight(mode, wide, fontScale)
 }
