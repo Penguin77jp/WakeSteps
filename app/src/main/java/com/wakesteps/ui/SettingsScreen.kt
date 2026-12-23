@@ -49,7 +49,6 @@ import com.wakesteps.AlarmSettings
 import com.wakesteps.AppUpdates
 import com.wakesteps.BuildConfig
 import com.wakesteps.PhoneUsage
-import com.wakesteps.TouchLog
 import com.wakesteps.Proposal
 import com.wakesteps.ProposalStatus
 import com.wakesteps.SettingRule
@@ -83,7 +82,6 @@ internal fun SettingsScreen(
     sheetUrl: String,
     syncStatus: String,
     usageAllowed: Boolean,
-    touch: TouchLog.Status?,
     theme: ThemeMode,
     music: MusicSyncModel,
     entranceSet: Boolean,
@@ -246,11 +244,10 @@ internal fun SettingsScreen(
             Text("夜のスマホ", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Panel(palette, Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("画面を操作した時刻（ユーザー補助）から、前の夜にスマホを最後に使った時刻を出します。時計を見ただけ、動画を流したままの時間は数えません。ユーザー補助が止まっていた夜は、画面のオン・オフで推定します。",
+                    Text("画面が点いていてロックを解除している時間から、前の夜にスマホを最後に使った時刻を推定します。ロックを解除せずに時計や通知を見ただけの時間は数えません。画面を点けたまま眠ると、遅めの時刻になります。",
                         color = palette.muted, fontSize = 13.sp)
                     if (!PhoneUsage.supported) Text("Android 9以降で利用できます。", color = palette.muted, fontSize = 13.sp)
                     val last = ui.latestPhoneUse?.atZone(ui.now.zone)?.format(DateTimeFormatter.ofPattern("M月d日 H:mm"))
-                    Text(touchText(touch, ui.now.zone), color = palette.muted, fontSize = 13.sp)
                     if (last != null || usageAllowed) {
                         Text(last?.let { "最後に記録した時刻 $it" } ?: "保存された記録はまだありません。",
                             color = palette.muted, fontSize = 13.sp)
@@ -284,18 +281,6 @@ internal fun SettingsScreen(
             if (ui.history.isEmpty()) Text("まだ変更はありません。", color = palette.muted, fontSize = 13.sp)
             ui.history.take(30).forEach { HistoryCard(it, palette, actions.onRevert) }
         }
-    }
-}
-
-/** 操作の記録が動いているかを、最後に記録した時刻と今日の件数で示す。 */
-private fun touchText(touch: TouchLog.Status?, zone: ZoneId): String {
-    val time = DateTimeFormatter.ofPattern("M月d日 H:mm")
-    fun at(ms: Long) = java.time.Instant.ofEpochMilli(ms).atZone(zone).format(time)
-    return when {
-        touch == null -> "ユーザー補助がオフのため、操作は記録していません。"
-        !touch.recording -> "ユーザー補助はオンですが、記録が始まっていません。オフにしてからもう一度オンにしてください。"
-        else -> "操作の記録：動作中（${touch.since?.let(::at) ?: "?"} から）\n" +
-            "最後の操作 ${touch.lastTouch?.let(::at) ?: "まだありません"}・今日 ${touch.todayCount} 分"
     }
 }
 

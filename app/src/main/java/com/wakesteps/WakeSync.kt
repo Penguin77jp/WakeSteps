@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.time.Duration
@@ -61,6 +62,8 @@ internal object WakeSync {
     suspend fun run(context: Context) = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!context.getSystemService(UserManager::class.java).isUserUnlocked) return@withLock
+            // 以前の版が残した、画面を操作した時刻のファイルを消す（ないときは何もしない）。
+            File(context.filesDir, "touch_log.txt").delete()
             HealthBackfill(context).run()
             PhoneUsage.backfill(context)
             val repository = WakeRepository(context)

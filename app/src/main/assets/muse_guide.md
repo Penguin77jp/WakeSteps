@@ -1,4 +1,4 @@
-guide_version: 4
+guide_version: 5
 updated: 2026-12-24
 
 # WakeSteps：Muse 向けの指示書
@@ -40,7 +40,7 @@ updated: 2026-12-24
 | 列 | 内容 |
 | --- | --- |
 | `date` | 日付（yyyy-MM-dd） |
-| `phone_last_use` | 前の夜に最後にスマホを操作した時刻。空は記録なし |
+| `phone_last_use` | 前の夜に最後にスマホを使った時刻。画面が点いていてロックを解除している時間からの推定で、画面を点けたまま眠った日は遅めになる。空は記録なし |
 | `scheduled_wake` | その日の予定の起床時刻 |
 | `goal_reached_at` | 起きた時刻（コードを読んだ時刻、または代わりの歩数に実際に達した時刻） |
 | `ring_count` | アラームが鳴った回数 |

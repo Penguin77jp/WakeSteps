@@ -15,9 +15,10 @@ import java.time.ZoneId
  * 夜に最後にスマホを使った時刻。睡眠を記録する機器がなくても「何時まで起きていたか」の目安になる。
  * 前日18:00から朝のアラームまでのあいだで、一番長く使っていなかった区間の始まりを使う。
  *
- * ユーザー補助（[TouchWatchService]）がその夜ずっと動いていれば、操作した時刻（[TouchLog]）で判定する。
- * 時計を見ただけ、通知で光っただけ、動画を流したまま寝た、といった「点いているが触っていない」時間を除ける。
- * 動いていなかった夜は、使用状況の画面のオン・オフで推定する。
+ * 「使っている」は、画面が点いていてロックを解除している状態。使用状況の記録から、画面のオン・オフと
+ * ロック・解除の時刻だけを読んで推定する。
+ * ロックを解除せずに時計や通知を見ただけの時間は数えない。流したままの動画は画面が消えるまで数える。
+ * 再生中にロックしたら、音が続いてもロックした時刻で終わる。画面を点けたまま眠ると、遅めの時刻になる。
  */
 internal object PhoneUsage {
     private val EVENING: LocalTime = LocalTime.of(18, 0)
@@ -46,27 +47,11 @@ internal object PhoneUsage {
         return (start to end).takeIf { end > start && end <= Instant.now() }
     }
 
-    /** 操作の記録でその夜を判定できるなら、その結果（使わなかった夜は null を包む）。判定できなければ null。 */
-    private fun touchUse(touches: TouchLog.Entries, record: DayRecord, zone: ZoneId): Result<Instant?>? {
-        val (start, end) = window(record, zone) ?: return null
-        if (!TouchLog.covered(touches.marks, start.toEpochMilli(), end.toEpochMilli())) return null
-        return Result.success(
-            TouchLog.lastTouchBeforeSleep(touches.touches, start.toEpochMilli(), end.toEpochMilli(), MIN_SLEEP.toMillis())
-                ?.let(Instant::ofEpochMilli)
-        )
-    }
-
-    /** [record] の日の前夜に最後に使った時刻。読めない、または2時間以上の消灯がなければ null。 */
+    /** [record] の日の前夜に最後に使った時刻。読めない、または2時間以上使わない区間がなければ null。 */
     fun lastNightUse(context: Context, record: DayRecord, zone: ZoneId = ZoneId.systemDefault()): Instant? {
-        touchUse(TouchLog.read(context), record, zone)?.let { return it.getOrNull() }
-        return screenUse(context, record, zone)
-    }
-
-    /** 画面のオン・オフから推定する（ユーザー補助が動いていなかった夜）。 */
-    private fun screenUse(context: Context, record: DayRecord, zone: ZoneId): Instant? {
         if (!granted(context)) return null
         val (start, end) = window(record, zone) ?: return null
-        val events = mutableListOf<Pair<Long, Boolean>>()
+        val events = mutableListOf<Pair<Long, Int>>()
         val usage = context.getSystemService(UsageStatsManager::class.java)
         val query = try {
             usage.queryEvents(start.toEpochMilli(), end.toEpochMilli())
@@ -77,16 +62,49 @@ internal object PhoneUsage {
         while (query.hasNextEvent()) {
             query.getNextEvent(event)
             when (event.eventType) {
-                UsageEvents.Event.SCREEN_INTERACTIVE -> events += event.timeStamp to true
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> events += event.timeStamp to false
+                UsageEvents.Event.SCREEN_INTERACTIVE, UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN, UsageEvents.Event.KEYGUARD_HIDDEN ->
+                    events += event.timeStamp to event.eventType
             }
         }
-        return sleepGapStart(events, end.toEpochMilli(), MIN_SLEEP.toMillis())?.let(Instant::ofEpochMilli)
+        return sleepGapStart(inUseChanges(events), end.toEpochMilli(), MIN_SLEEP.toMillis())?.let(Instant::ofEpochMilli)
     }
 
     /**
-     * 画面のオン（true）とオフ（false）の並びから、最も長い消灯区間の始まりを返す。
-     * 区間の終わりは次のオンか [end]。最初のオンより前の区間は始まりが分からないので数えない。
+     * 時刻順の使用状況の出来事（時刻と [UsageEvents.Event] の種類）を、「使っている」の切り替わり
+     * （始まりは true、終わりは false）に直す。画面とロックは別々に追うので、解除と画面オンはどちらが先でもよい。
+     * ロックの画面は消灯より少し遅れて出ることが多いが、その場合の終わりは消灯の時刻になる。
+     *
+     * 最初の出来事より前の状態は、最初の出来事の逆とする。ロックの出来事が1つもない端末（ロックなし）は、
+     * 解除したままとして画面のオン・オフだけで判定する。
+     */
+    fun inUseChanges(events: List<Pair<Long, Int>>): List<Pair<Long, Boolean>> {
+        var screenOn = events.firstOrNull {
+            it.second == UsageEvents.Event.SCREEN_INTERACTIVE || it.second == UsageEvents.Event.SCREEN_NON_INTERACTIVE
+        }?.second != UsageEvents.Event.SCREEN_INTERACTIVE
+        var locked = events.firstOrNull {
+            it.second == UsageEvents.Event.KEYGUARD_SHOWN || it.second == UsageEvents.Event.KEYGUARD_HIDDEN
+        }?.second == UsageEvents.Event.KEYGUARD_HIDDEN
+        var inUse = screenOn && !locked
+        val changes = mutableListOf<Pair<Long, Boolean>>()
+        for ((time, type) in events) {
+            when (type) {
+                UsageEvents.Event.SCREEN_INTERACTIVE -> screenOn = true
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> screenOn = false
+                UsageEvents.Event.KEYGUARD_SHOWN -> locked = true
+                UsageEvents.Event.KEYGUARD_HIDDEN -> locked = false
+            }
+            if (inUse != (screenOn && !locked)) {
+                inUse = !inUse
+                changes += time to inUse
+            }
+        }
+        return changes
+    }
+
+    /**
+     * 使い始め（true）と使い終わり（false）の並びから、最も長い使っていない区間の始まりを返す。
+     * 区間の終わりは次の使い始めか [end]。最初の使い終わりより前の区間は始まりが分からないので数えない。
      */
     fun sleepGapStart(events: List<Pair<Long, Boolean>>, end: Long, minGap: Long): Long? {
         var best: Long? = null
@@ -105,22 +123,18 @@ internal object PhoneUsage {
     }
 
     /**
-     * 直近7日の記録に夜の最終利用時刻を入れる。操作の記録で判定できる夜は毎回その値に置き換える
-     * （画面のオン・オフで先に入れた推定を正す）。それ以外は空欄の日だけ補う。
+     * 直近7日の記録のうち、夜の最終利用時刻が空欄の日を補う。記録済みの値は変えない。
      */
     fun backfill(context: Context) {
         val zone = ZoneId.systemDefault()
-        val touches = TouchLog.read(context)
         val store = WakeStore(context)
         val today = java.time.LocalDate.now()
         store.locked {
             val records = store.records.toMutableMap()
             var changed = false
             for ((date, record) in records) {
-                if (date < today.minusDays(6) || record.source != "app") continue
-                val last = touchUse(touches, record, zone)?.getOrNull()
-                    ?: if (record.phoneLastUse == null) screenUse(context, record, zone) else null
-                if (last == null || last == record.phoneLastUse) continue
+                if (date < today.minusDays(6) || record.source != "app" || record.phoneLastUse != null) continue
+                val last = lastNightUse(context, record, zone) ?: continue
                 records[date] = record.copy(phoneLastUse = last)
                 changed = true
             }
