@@ -363,7 +363,7 @@ private fun CurtainCard(onPass: () -> Unit) {
     }
 }
 
-/** 玄関のコードを読む。読むと起床が済んで「外へ」に進む。読めないときと、コードを登録していないときは歩数で終える。 */
+/** 玄関のコードを読む。読むと起床が済んで「外へ」に進む。読めないときと、コードを登録していないときは、続けて歩いて終える。 */
 @Composable
 private fun EntranceCard(session: WakeSession, store: WakeStore) {
     val context = LocalContext.current
@@ -374,12 +374,12 @@ private fun EntranceCard(session: WakeSession, store: WakeStore) {
         val remaining = (session.goal - session.steps).coerceAtLeast(0)
         ProgressRing(session.steps / session.goal.toFloat(), Orange, Track, 140.dp, 12.dp) {
             Column(
-                Modifier.semantics { contentDescription = "あと${remaining}歩" },
+                Modifier.semantics { contentDescription = "あと${remaining}分" },
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("あと", color = Soft, fontSize = 13.sp)
                 Text("$remaining", color = Ink, fontSize = 40.sp, fontWeight = FontWeight.Bold)
-                Text("歩", color = Soft, fontSize = 13.sp)
+                Text("分", color = Soft, fontSize = 13.sp)
             }
         }
         Text(Coach.alarmFallbackHint(session.goal), color = Soft, fontSize = 14.sp, textAlign = TextAlign.Center)

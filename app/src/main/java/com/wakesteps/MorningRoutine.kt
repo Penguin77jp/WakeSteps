@@ -15,6 +15,18 @@ internal object Pace {
     const val STEPS = 20L
     /** また鳴る何秒前に知らせるか。 */
     const val WARN_SEC = 60L
+    /** 支度の時間（分）。鳴り始めからこの間だけ、20歩で静かになる。過ぎたら、続けて歩くかコードを読むまで鳴らす。 */
+    const val PREP_MIN = 30L
+
+    /** 支度の時間を過ぎたか。振っても歩数は増えるので、いつまでも読まない人は布団にいるとみなす。 */
+    fun overdue(startedAt: Long, now: Long): Boolean = now - startedAt >= PREP_MIN * 60_000L
+
+    /**
+     * 支度の時間を過ぎたあと、続けて歩いたので静かにするか。[walkedUntil] は3分以上続けて歩いた区間の終わり、
+     * [activeAt] は前の活動。前の活動より新しく、そこから再通知間隔 [interval] 分がまだ過ぎていないときだけ。
+     */
+    fun walkQuiets(walkedUntil: Long?, activeAt: Long, now: Long, interval: Int): Boolean =
+        walkedUntil != null && walkedUntil > activeAt && now - walkedUntil < interval * 60_000L
 
     /** [base] は数え始めの累計、[active] は活動とみなすか。 */
     data class Count(val base: Long, val active: Boolean)

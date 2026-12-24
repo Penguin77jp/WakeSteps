@@ -125,12 +125,21 @@ object Coach {
     const val PREPARING = "動いている間は鳴りません"
     const val SOON_TITLE = "1分後に鳴ります"
     const val SOON_TEXT = "少し歩くと延びます。"
+    const val SILENCE = "音を止める"
+    /** 鳴り始めから30分を過ぎたあと。軽い動きやボタンでは止まらない。 */
+    const val OVERDUE_TITLE = "玄関のコードを読むと終わります"
+    const val OVERDUE_HINT = "3分続けて歩いている間も静かになります。"
+    const val SOFTEN = "1分だけ音を小さくする"
+    const val OVERDUE_NOTE = "支度の30分が過ぎたので、音は止まりません"
     const val ALARM_WRONG_CODE = "このコードではないようです。玄関のコードを映してみよう。"
     const val ALARM_NO_CAMERA = "カメラを使えません。「コードを読めないとき」から続けられます。"
     const val ALARM_ALLOW_CAMERA = "カメラを許可する"
     const val ALARM_FALLBACK_BUTTON = "コードを読めないとき"
-    fun alarmFallbackHint(steps: Int) = "${steps}歩歩くと終わります。"
-    const val ALARM_NO_CODE = "玄関のコードは設定で登録できます。それまでは歩数で終わります。"
+    fun alarmFallbackHint(minutes: Int) = "${minutes}分続けて歩くと終わります。"
+    const val ALARM_NO_CODE = "玄関のコードは設定で登録できます。それまでは3分続けて歩くと終わります。"
+    /** アラームが終わるまで変えられない設定。 */
+    const val ENTRANCE_LOCKED = "今朝のアラームが終わるまで、登録は変えられません。"
+    const val ALARM_LOCKED = "今朝のアラームが終わるまで、オフにはできません。玄関のコードを読むと終わります。"
     const val REST_BUTTON = "今日は休む"
     const val REST_HOLD = "10秒押し続けると、今日は休みます。休む日も、体を整える一部です。"
     fun restLeft(count: Int) = "今週あと${count}回"
@@ -212,7 +221,7 @@ object Coach {
     const val LATE_BODY = "達成の時間は過ぎました。正午までに外を歩くと、体内時計が整います。"
 
     /** 上の文面を使うアラーム通知。 */
-    fun lateText(remaining: Int?) = LATE_TITLE to if (remaining == null) LATE_BODY else "$LATE_BODY あと $remaining 歩。"
+    fun lateText(remaining: Int?) = LATE_TITLE to if (remaining == null) LATE_BODY else "$LATE_BODY アラームは、あと${remaining}分続けて歩くと終わります。"
 }
 
 private const val COACH_CHANNEL = "coach"

@@ -175,6 +175,9 @@ internal object MorningFlow {
 
     /** 支度中に動きが止まり、1分後に鳴る。弱い振動と通知で知らせる。 */
     fun postSoon(context: Context) {
+        // 鳴る時刻に支度の時間を過ぎていれば、少し歩いても延びない。
+        val ringsAt = System.currentTimeMillis() + Pace.WARN_SEC * 1_000L
+        val overdue = WakeStore(context).session?.let { mustWalk(context, it, ringsAt) } == true
         weakVibration(context)
         if (!canNotify(context)) return
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -182,7 +185,7 @@ internal object MorningFlow {
         manager.notify(SOON_ID, Notification.Builder(context, GENTLE_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(Coach.SOON_TITLE)
-            .setContentText(Coach.SOON_TEXT)
+            .setContentText(if (overdue) Coach.OVERDUE_TITLE + "。" else Coach.SOON_TEXT)
             .setContentIntent(todoIntent(context))
             .setCategory(Notification.CATEGORY_REMINDER)
             .setTimeoutAfter(Pace.WARN_SEC * 1_000L)

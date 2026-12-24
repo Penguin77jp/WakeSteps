@@ -24,7 +24,7 @@ class WakeRulesTest {
         assertFalse(EntranceCode.matches(null, 256, "x"))
         assertTrue(WakeMethod.startsInFallback(null))
         assertFalse(WakeMethod.startsInFallback(hash))
-        assertEquals(200, WakeMethod.FALLBACK_STEPS)
+        assertEquals(3, WakeMethod.FALLBACK_MIN)
     }
 
     // ---- 今日は休む ----
@@ -237,11 +237,11 @@ class WakeRulesTest {
         assertFalse(sent[1].has("created_at"))
     }
 
-    @Test fun fallbackWakeTimeIsWhenTheStepsWereWalkedNotWhenTheyArrived() {
+    @Test fun fallbackWakeTimeIsWhenTheWalkEndedNotWhenItArrived() {
         val from = java.time.Instant.parse("2026-12-22T02:00:00Z")
         val now = from.plusSeconds(39 * 60)
-        // 5〜7分目に歩いた歩数が、39分後にまとめて届いた。
-        val late = List(39) { if (it in 4..6) 80L else 0L }
+        // 5〜8分目に歩いた歩数が、39分後にまとめて届いた。3分続いた時点（7分目の終わり）を使う。
+        val late = List(39) { if (it in 4..7) 80L else 0L }
         assertEquals(from.plusSeconds(7 * 60), WakeMethod.fallbackReachedAt(from, late, now))
         // 1分刻みで届いていない、読めないときは、気づいた時刻。
         assertEquals(now, WakeMethod.fallbackReachedAt(from, List(39) { 5L }, now))

@@ -215,8 +215,11 @@ internal fun SettingsScreen(
                     Text("玄関にある QR コードかバーコードを1つ登録します。支度のあと、このコードを読むとアラームが終わります。" +
                         "コードそのものは保存せず、照合用の値だけを端末に残します。画像も保存しません。",
                         color = palette.muted, fontSize = 13.sp)
-                    Text(if (entranceSet) "登録済み" else "未登録（それまでは歩数で終わります）", color = palette.text, fontSize = 14.sp)
-                    if (scanning) {
+                    Text(if (entranceSet) "登録済み" else "未登録（それまでは3分続けて歩くと終わります）", color = palette.text, fontSize = 14.sp)
+                    if (ui.session != null) {
+                        // 支度中に手元のコードへ登録し直して、布団の中で終わらせられないようにする。
+                        Text(com.wakesteps.Coach.ENTRANCE_LOCKED, color = palette.muted, fontSize = 13.sp)
+                    } else if (scanning) {
                         ScannerPanel(
                             onCode = { format, value -> scanning = false; actions.onEntrance(format, value) },
                             textColor = palette.text

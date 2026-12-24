@@ -262,8 +262,11 @@ class MainActivity : ComponentActivity() {
                                 onNightEnabled = { repository.nightEnabled = it; refreshState() },
                                 onPrep = { repository.prepManual = it; refreshState() },
                                 onEntrance = { format, value ->
-                                    store.entranceHash = EntranceCode.hash(format, value)
-                                    Toast.makeText(this@MainActivity, "玄関のコードを登録しました。", Toast.LENGTH_SHORT).show()
+                                    // 読み取り中にアラームが始まっていたら、登録しない。
+                                    val locked = store.session != null
+                                    if (!locked) store.entranceHash = EntranceCode.hash(format, value)
+                                    val text = if (locked) Coach.ENTRANCE_LOCKED else "玄関のコードを登録しました。"
+                                    Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show()
                                     refreshState()
                                 }
                             ))

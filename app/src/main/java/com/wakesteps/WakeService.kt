@@ -131,8 +131,13 @@ class WakeService : Service() {
         }
         val ours = intent?.getLongExtra(SESSION_ID, 0) == session.id
         if (intent?.action == ACTION_SILENCE && ours) {
-            store.silence()
-            session = session.copy(ringing = false)
+            if (mustWalk(this, session)) {
+                // 支度の時間を過ぎたら、音は止めずに60秒だけ小さくする。
+                store.scannerAt = System.currentTimeMillis()
+            } else {
+                store.silence()
+                session = session.copy(ringing = false)
+            }
         }
         val health = canStartHealthService(this)
         val counts = watchSteps()
@@ -153,7 +158,7 @@ class WakeService : Service() {
             }
         }
 
-        if (intent?.action == ACTION_ACTIVE && ours) {
+        if (intent?.action == ACTION_ACTIVE && ours && !mustWalk(this, session)) {
             markActive(session.id)
             session = store.session ?: session
         }
@@ -186,35 +191,35 @@ class WakeService : Service() {
 
     private fun track(session: WakeSession) {
         val id = session.id
-        val startSteps = session.steps.toLong()
         tracking?.cancel()
         tracking = scope.launch {
-            var lastCount = startSteps
+            var lastCount: Long? = null
             var round = 0
             while (isActive) {
                 val active = store.session?.takeIf { it.id == id } ?: break
-                // 通常はコードを読むまで終わらない。歩数は音量を下げる合図にだけ使う。切り替えたあとは、切り替えた時刻からの200歩で終わる。
-                val since = if (active.fallback) active.fallbackAt else active.startedAt
-                val count = withTimeoutOrNull(2_500) {
-                    val connection = client ?: healthClient(this@WakeService)?.also { client = it }
-                    connection?.stepsSince(since)
+                // 通常はコードを読むまで終わらない。歩数は音量を下げる合図にだけ使う。切り替えたあとは、切り替えた時刻から3分続けて歩くと終わる。
+                val count = withTimeoutOrNull(2_500) { health()?.stepsSince(active.startedAt) }
+                val perMinute = if (active.fallback) minutesSince(java.time.Instant.ofEpochMilli(active.fallbackAt)) else null
+                // 歩数を読んでいる間に、活動で静かになったり、代わりの方法に切り替わったりしていることがある。
+                val latest = store.session?.takeIf { it.id == id } ?: break
+                val ringing = latest.ringing
+                walking = count != null && lastCount.let { it != null && count > it }
+                if (count != null) lastCount = maxOf(lastCount ?: 0, count)
+                val steps = when {
+                    latest.fallbackAt != active.fallbackAt -> latest.steps
+                    active.fallback -> perMinute?.let(OutdoorWalk::progress) ?: active.steps
+                    else -> (count ?: 0).coerceIn(active.steps.toLong(), 100_000L).toInt()
                 }
-                // 歩数を読んでいる間に、活動で静かになっていることがある。
-                val ringing = store.session?.takeIf { it.id == id }?.ringing ?: break
-                walking = count != null && count > lastCount
-                if (count != null) lastCount = maxOf(lastCount, count)
-                val steps = (count?.coerceAtLeast(active.steps.toLong()) ?: active.steps.toLong())
-                    .coerceAtMost(if (active.fallback) active.goal.toLong() else 100_000L).toInt()
-                if (active.fallback && steps >= active.goal) {
-                    finishFallback(active)
+                if (latest.fallback && steps >= latest.goal) {
+                    finishFallback(latest)
                     break
                 }
-                if (steps != active.steps) store.count(steps)
+                if (steps != latest.steps) store.count(steps)
                 if (ringing) ring()
                 val updated = (store.session ?: break).copy(steps = steps)
                 notifications.notify(TRACKING_ID, trackingNotification(updated, count != null))
                 // コードを読まずに外へ出たとき。1分おきに見る。
-                if (round++ % 3 == 2 && finishIfWalked(id)) break
+                if (round++ % 3 == 2) checkWalk(id)
                 delay(20_000)
             }
         }
@@ -238,17 +243,19 @@ class WakeService : Service() {
             val before = store.paceBase
             val count = Pace.count(before, total)
             if (count.base != before) store.paceBase = count.base
-            if (count.active) markActive(session.id)
+            // 支度の時間を過ぎたら、20歩では静かにしない。続けて歩いたかは checkWalk が見る。
+            if (count.active && !mustWalk(this, session)) markActive(session.id)
         }
         stepSeen?.complete(Unit)
     }
 
-    /** 活動があった。音を止め、次に鳴る時刻を今から数え直す。 */
-    private fun markActive(id: Long) {
+    /** 活動があった。音を止め、次に鳴る時刻をその時刻 [at] から数え直す。 */
+    private fun markActive(id: Long, at: Long = System.currentTimeMillis()) {
         val before = store.session ?: return
-        if (!store.markActive(id, System.currentTimeMillis())) return
+        if (!store.markActive(id, at)) return
         val session = store.session ?: return
-        AlarmSchedule(this).remindAfter(session, session.interval * 60_000L)
+        val next = at + session.interval * 60_000L - System.currentTimeMillis()
+        AlarmSchedule(this).remindAfter(session, next.coerceAtLeast(1_000L))
         MorningFlow.cancelSoon(this)
         stopSound()
         notifications.notify(TRACKING_ID, trackingNotification(session))
@@ -271,7 +278,7 @@ class WakeService : Service() {
 
     /** 予約の時刻になった。動いていれば延ばし、止まっていれば鳴らす。 */
     private suspend fun ringUnlessActive(id: Long) = awake {
-        if (movedNow(id) || finishIfWalked(id)) return@awake
+        if (movedNow(id) || checkWalk(id)) return@awake
         if (!store.ringAgain(id)) return@awake
         val session = store.session ?: return@awake
         promote(trackingNotification(session, alert = !canOpenAlarm()), canStartHealthService(this), ringing = true)
@@ -281,7 +288,9 @@ class WakeService : Service() {
 
     /** 鳴る1分前。動いていなければ、弱い振動と通知で知らせる。 */
     private suspend fun warnUnlessActive(id: Long) = awake {
-        if (!movedNow(id) && store.session?.takeIf { it.id == id }?.preparing == true) MorningFlow.postSoon(this)
+        if (!movedNow(id) && !checkWalk(id) && store.session?.takeIf { it.id == id }?.preparing == true) {
+            MorningFlow.postSoon(this)
+        }
     }
 
     /** 静かだったアラームを鳴らし、鳴っている画面を出す。 */
@@ -312,25 +321,37 @@ class WakeService : Service() {
         }
     }
 
+    private suspend fun health(): HealthConnectClient? =
+        client ?: healthClient(this)?.also { client = it }
+
+    /** [from] から今までの1分刻みの歩数。読めなければ null。 */
+    private suspend fun minutesSince(from: java.time.Instant): List<Long>? =
+        withTimeoutOrNull(2_500) { health()?.stepsPerMinute(from, java.time.Instant.now()) }
+
     /**
-     * コードを読まずに外歩きの目標に達していれば、起床も済んだものとして終える。外出先で鳴り続けないようにするため。
-     * もう終わっているときも true。
+     * 続けて歩いたかを見る。コードを読まずに外歩きの目標に達していれば、起床も済んだものとして終える（外出先で鳴り続けないようにするため）。
+     * 支度の時間を過ぎていて、まだ目標に届かなくても続けて歩いていれば、静かにする。
+     * 終えた・静かにした・もう終わっているときは true。
      */
-    private suspend fun finishIfWalked(id: Long): Boolean {
-        val session = store.session?.takeIf { it.id == id } ?: return true
-        val from = store.records[session.date]?.alarmStartedAt ?: java.time.Instant.ofEpochMilli(session.startedAt)
+    private suspend fun checkWalk(id: Long): Boolean {
+        val before = store.session?.takeIf { it.id == id } ?: return true
+        val from = store.records[before.date]?.alarmStartedAt ?: java.time.Instant.ofEpochMilli(before.startedAt)
+        val perMinute = minutesSince(from) ?: return false
         val now = java.time.Instant.now()
-        val perMinute = withTimeoutOrNull(2_500) {
-            (client ?: healthClient(this@WakeService)?.also { client = it })?.stepsPerMinute(from, now)
-        } ?: return false
-        if (store.session?.id != id) return true
+        val session = store.session?.takeIf { it.id == id } ?: return true
         val result = judgeOutdoor(session.scheduledAt(java.time.ZoneId.systemDefault()), from, perMinute, store.settings.outdoorMin)
         if (result.minutes != session.walked) {
             store.saveOutdoorMinutes(session.date, result.minutes)
             WidgetUpdater.update(this)
         }
-        val reachedAt = result.reachedAt ?: return false
-        finishWake(id, WakeMethod.FALLBACK, reachedAt, guardSince = now)
+        if (result.reachedAt != null) {
+            finishWake(id, WakeMethod.FALLBACK, result.reachedAt, guardSince = now)
+            return true
+        }
+        if (!mustWalk(this, session)) return false
+        val until = OutdoorWalk.lastRun(perMinute)?.let { from.plus(java.time.Duration.ofMinutes(it + 1L)).toEpochMilli() }
+        if (!Pace.walkQuiets(until, session.activeAt, now.toEpochMilli(), session.interval)) return false
+        markActive(id, checkNotNull(until))
         return true
     }
 
@@ -344,13 +365,11 @@ class WakeService : Service() {
         }
     }
 
-    /** 代わりの歩数で終える。起床の時刻は、アプリが気づいた時刻ではなく、実際に歩数に達した時刻にする。 */
+    /** 代わりに続けて歩いて終える。起床の時刻は、アプリが気づいた時刻ではなく、実際に歩き終えた時刻にする。 */
     private suspend fun finishFallback(session: WakeSession) {
         val from = java.time.Instant.ofEpochMilli(session.fallbackAt)
+        val perMinute = minutesSince(from)
         val now = java.time.Instant.now()
-        val perMinute = withTimeoutOrNull(2_500) {
-            (client ?: healthClient(this@WakeService)?.also { client = it })?.stepsPerMinute(from, now)
-        }
         finishWake(session.id, WakeMethod.FALLBACK, WakeMethod.fallbackReachedAt(from, perMinute, now), guardSince = now)
     }
 
@@ -523,6 +542,7 @@ class WakeService : Service() {
 
     private fun trackingNotification(session: WakeSession, canRead: Boolean = true, alert: Boolean = false): Notification {
         val remaining = session.goal - session.steps
+        val strict = mustWalk(this, session)
         val late = pastSuccessDeadline(
             session.date, session.scheduledWake, java.time.ZoneId.systemDefault(), java.time.Instant.now()
         )
@@ -531,7 +551,8 @@ class WakeService : Service() {
             session.preparing && !session.fallback -> Coach.stepTitle(MorningRoutine.next(store.checklist) ?: MorningStep.OUTSIDE)
             late -> lateHint.first
             session.ringing -> "起床アラーム"
-            session.fallback -> "起床まであと ${remaining} 歩"
+            session.fallback -> "起床まであと ${remaining} 分歩く"
+            strict -> Coach.OVERDUE_TITLE
             else -> Coach.ALARM_SCAN_TITLE
         }
         val builder = Notification.Builder(this, TRACKING_CHANNEL)
@@ -539,9 +560,10 @@ class WakeService : Service() {
             .setContentTitle(title)
             .setContentText(
                 if (!canRead) "Health Connect の歩数とバックグラウンド読み取りの許可を確認してください。"
-                else if (session.preparing && !session.fallback) Coach.PREPARING
+                else if (session.preparing && !session.fallback) if (strict) Coach.OVERDUE_TITLE else Coach.PREPARING
                 else if (late) lateHint.second
-                else if (session.fallback) "残り ${remaining} 歩（${session.steps} / ${session.goal} 歩）"
+                else if (session.fallback) "続けて歩いた時間 ${session.steps} / ${session.goal} 分"
+                else if (strict) Coach.OVERDUE_HINT
                 else Coach.ALARM_SCAN_HINT
             )
             .apply { if (session.fallback) setProgress(session.goal, session.steps, false) }
@@ -556,13 +578,13 @@ class WakeService : Service() {
         }
         if (session.ringing) builder.setFullScreenIntent(alarmScreen(), true)
         if (Build.VERSION.SDK_INT >= 36 && session.fallback) {
-            // Android 16: ロック画面とステータスバーに残り歩数を出し続ける（Live Updates）。
+            // Android 16: ロック画面とステータスバーに残りの分数を出し続ける（Live Updates）。
             builder.setStyle(
                 Notification.ProgressStyle()
                     .setProgressSegments(listOf(Notification.ProgressStyle.Segment(session.goal).setColor(0xFFFF9F45.toInt())))
                     .setProgress(session.steps)
             )
-            builder.setShortCriticalText("あと${remaining}歩")
+            builder.setShortCriticalText("あと${remaining}分")
             builder.setFlag(Notification.FLAG_PROMOTED_ONGOING, true)
         }
         if (session.ringing) {
@@ -570,7 +592,7 @@ class WakeService : Service() {
                 this, 0, command(this, ACTION_SILENCE, session.id),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
             )
-            builder.addAction(Notification.Action.Builder(null, "音を止める", mute).build())
+            builder.addAction(Notification.Action.Builder(null, if (strict) Coach.SOFTEN else Coach.SILENCE, mute).build())
         }
         return builder.build()
     }

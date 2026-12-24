@@ -21,6 +21,20 @@ class OutdoorTest {
         assertEquals(0, OutdoorWalk.minutes(emptyList()))
     }
 
+    @Test fun shakingInBurstsNeverMakesAThreeMinuteWalk() {
+        // 1〜2分振っては休む、をくり返しても、続けて歩いたことにはならない。
+        val shaken = listOf(200L, 0L, 150L, 150L, 0L, 90L)
+        assertNull(OutdoorWalk.firstRun(shaken))
+        assertNull(OutdoorWalk.lastRun(shaken))
+        assertEquals(1, OutdoorWalk.progress(shaken))
+        assertEquals(2, OutdoorWalk.progress(shaken + 80L))
+        assertEquals(3, OutdoorWalk.progress(shaken + 80L + 80L))
+        assertEquals(0, OutdoorWalk.progress(emptyList()))
+        val twice = listOf(0L, 90L, 90L, 90L, 90L, 0L, 90L, 90L, 90L, 0L)
+        assertEquals(3, OutdoorWalk.firstRun(twice))
+        assertEquals(8, OutdoorWalk.lastRun(twice))
+    }
+
     @Test fun successNeedsOutdoorWithinNinetyMinutesOfTheSchedule() {
         val wake = Instant.parse("2026-11-28T07:00:00Z")
         assertTrue(isSuccessfulDay(wake, wake))
@@ -30,8 +44,8 @@ class OutdoorTest {
         assertFalse(isSuccessfulDay(wake, null))
     }
 
-    @Test fun walkIsCountedFromTheAlarmStartIncludingTheFallbackSteps() {
-        // 最初の3分が代わりの200歩、そのあと7分歩いて10分。
+    @Test fun walkIsCountedFromTheAlarmStartIncludingTheFallbackWalk() {
+        // 最初の3分がコードの代わりの歩行、そのあと7分歩いて10分。
         val perMinute = List(3) { 90L } + List(7) { 100L }
         val result = judgeOutdoor(at(7, 0), at(7, 0), perMinute, 10)
         assertEquals(OutdoorResult(at(7, 10), 10, true), result)

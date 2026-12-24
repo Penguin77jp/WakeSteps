@@ -373,10 +373,11 @@ private val AlarmText = Color(0xFFF3F1EA)
 private val AlarmMuted = Color(0xFFC9CFDD)
 private val AlarmFaint = Color(0xFFA9B1C4)
 
-/** ② 鳴っている間（ロック画面の全画面表示とアプリ内で共通）。歩くと静かになり、玄関のコードを読むと終わる。読めないときだけ歩数で終わる。 */
+/** ② 鳴っている間（ロック画面の全画面表示とアプリ内で共通）。歩くと静かになり、玄関のコードを読むと終わる。読めないときだけ、続けて歩いて終わる。 */
 @Composable
 fun AlarmContent(session: WakeSession, late: Boolean, restLeft: Int, hasCode: Boolean, actions: AlarmActions) {
     val remaining = max(0, session.goal - session.steps)
+    val strict = rememberMustWalk(session)
     var hint by remember { androidx.compose.runtime.mutableStateOf<String?>(null) }
     Box(
         Modifier.fillMaxSize().background(
@@ -397,22 +398,34 @@ fun AlarmContent(session: WakeSession, late: Boolean, restLeft: Int, hasCode: Bo
                 Spacer(Modifier.height(8.dp))
                 ProgressRing(session.steps / session.goal.toFloat(), Color(0xFFFF9F45), Color(0x1AFFFFFF), 220.dp, 16.dp) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.semantics { contentDescription = "あと${remaining}歩" }) {
+                        modifier = Modifier.semantics { contentDescription = "あと${remaining}分" }) {
                         Text("あと", color = AlarmMuted, fontSize = 16.sp)
                         Text("$remaining", color = AlarmText, fontSize = 72.sp, fontWeight = FontWeight.Bold, lineHeight = 72.sp)
-                        Text("歩", color = AlarmMuted, fontSize = 16.sp)
+                        Text("分", color = AlarmMuted, fontSize = 16.sp)
                     }
                 }
-                Text(if (late) com.wakesteps.Coach.LATE_TITLE else com.wakesteps.Coach.ALARM_SCAN_TITLE, color = AlarmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Text(
+                Text(when {
+                    late -> com.wakesteps.Coach.LATE_TITLE
+                    strict -> com.wakesteps.Coach.alarmFallbackHint(session.goal)
+                    else -> com.wakesteps.Coach.ALARM_SCAN_TITLE
+                }, color = AlarmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                if (late || !strict) Text(
                     if (late) com.wakesteps.Coach.LATE_BODY else com.wakesteps.Coach.alarmFallbackHint(session.goal),
                     color = AlarmMuted, fontSize = 14.sp, textAlign = TextAlign.Center
                 )
             } else {
-                Text(if (late) com.wakesteps.Coach.LATE_TITLE else com.wakesteps.Coach.ALARM_SCAN_TITLE, color = AlarmText, fontSize = 20.sp,
+                Text(when {
+                    late -> com.wakesteps.Coach.LATE_TITLE
+                    strict -> com.wakesteps.Coach.OVERDUE_TITLE
+                    else -> com.wakesteps.Coach.ALARM_SCAN_TITLE
+                }, color = AlarmText, fontSize = 20.sp,
                     fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                 Text(
-                    if (late) com.wakesteps.Coach.LATE_BODY else com.wakesteps.Coach.ALARM_SCAN_HINT,
+                    when {
+                        late -> com.wakesteps.Coach.LATE_BODY
+                        strict -> com.wakesteps.Coach.OVERDUE_HINT
+                        else -> com.wakesteps.Coach.ALARM_SCAN_HINT
+                    },
                     color = AlarmMuted, fontSize = 14.sp, textAlign = TextAlign.Center
                 )
                 // カメラは本人が押すまで開かない。鳴らし直し・音を止めたときは閉じた状態に戻る。
@@ -433,9 +446,12 @@ fun AlarmContent(session: WakeSession, late: Boolean, restLeft: Int, hasCode: Bo
                 hint?.let { Text(it, color = Color(0xFFFFD27A), fontSize = 14.sp, textAlign = TextAlign.Center) }
             }
             if (session.ringing) {
-                OutlinedButton(onClick = actions.onSilence) { Text("音を止める", color = Color(0xFFE4E7EF)) }
+                OutlinedButton(onClick = actions.onSilence) {
+                    Text(if (strict) com.wakesteps.Coach.SOFTEN else com.wakesteps.Coach.SILENCE, color = Color(0xFFE4E7EF))
+                }
                 Text(
-                    "止めても、${if (session.fallback) "歩く" else "コードを読む"}まで${session.interval}分ごとにまた鳴ります",
+                    if (strict) com.wakesteps.Coach.OVERDUE_NOTE
+                    else "止めても、${if (session.fallback) "歩く" else "コードを読む"}まで${session.interval}分ごとにまた鳴ります",
                     color = AlarmFaint, fontSize = 12.sp, textAlign = TextAlign.Center
                 )
             } else {
@@ -451,6 +467,20 @@ fun AlarmContent(session: WakeSession, late: Boolean, restLeft: Int, hasCode: Bo
             HoldToRest(restLeft, actions.onRest)
         }
     }
+}
+
+/** 支度の時間を過ぎたか。画面を開いたまま30分をまたいでも切り替わる。 */
+@Composable
+private fun rememberMustWalk(session: WakeSession): Boolean {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var strict by remember(session.startedAt) { androidx.compose.runtime.mutableStateOf(com.wakesteps.mustWalk(context, session)) }
+    LaunchedEffect(session.startedAt) {
+        while (!strict) {
+            kotlinx.coroutines.delay(5_000)
+            strict = com.wakesteps.mustWalk(context, session)
+        }
+    }
+    return strict
 }
 
 /** 今日は休む。10秒押し続けると進みが満ちて、休みになる。 */

@@ -13,9 +13,10 @@ import java.time.ZoneId
 data class WakeSession(
     val id: Long,
     val startedAt: Long,
-    /** コードを読めないときの歩数に切り替えた時刻。0なら通常（コードを読んで終わる）。 */
+    /** コードを読めないときの方法（続けて歩く）に切り替えた時刻。0なら通常（コードを読んで終わる）。 */
     val fallbackAt: Long,
     val interval: Int,
+    /** 鳴り始めからの歩数。代わりの方法に切り替えたあとは、続けて歩いた分数。 */
     val steps: Int,
     val ringing: Boolean,
     val reminderAt: Long,
@@ -35,7 +36,9 @@ data class WakeSession(
     val preparing: Boolean get() = !ringing && activeAt > 0
     fun scheduledAt(zone: ZoneId): Instant = date.atTime(scheduledWake).atZone(zone).toInstant()
     val fallback: Boolean get() = fallbackAt > 0
-    val goal: Int get() = WakeMethod.FALLBACK_STEPS
+    val goal: Int get() = WakeMethod.FALLBACK_MIN
+    /** 支度の時間を過ぎたか。 */
+    fun overdue(now: Long): Boolean = Pace.overdue(startedAt, now)
 }
 
 /** 起床が済んでから外歩きを判定している間の状態。正午で打ち切る。 */
@@ -389,7 +392,7 @@ class WakeStore(context: Context) {
         preferences.edit().putInt("steps", steps).apply()
     }
 
-    /** 玄関のコードを読めないとき：このセッションを、この時刻からの200歩で終わる形に切り替える。 */
+    /** 玄関のコードを読めないとき：このセッションを、この時刻から3分続けて歩いて終わる形に切り替える。 */
     fun startFallback(expectedId: Long, now: Long): Boolean = locked {
         val active = session?.takeIf { it.id == expectedId && !it.fallback } ?: return@locked false
         preferences.edit().putLong("session_fallback_at", now).putInt("steps", 0).persist()

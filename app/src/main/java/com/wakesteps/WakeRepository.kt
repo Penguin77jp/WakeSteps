@@ -39,7 +39,7 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
     val nextBedtimeReminder: ZonedDateTime?
         get() = settings.let { if (it.enabled) it.nextBedtimeReminder(now()) else null }
 
-    /** 進行中の起床セッション（歩数で止める場合の現在歩数、鳴動状態を含む）。 */
+    /** 進行中の起床セッション（歩いて止める場合の進み、鳴動状態を含む）。 */
     val activeSession: WakeSession? get() = store.session
 
     /** 外歩きを判定中なら、その状態（起床時刻、目標分数）。 */
@@ -228,6 +228,8 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
      */
     fun updateSettings(updated: AlarmSettings): ChangeResult {
         val result = store.locked {
+            // オフにするとアラームも終わるので、鳴り始めてから起床が済むまでは変えさせない。
+            if (!updated.enabled && store.session != null) return@locked ChangeResult.Rejected(Coach.ALARM_LOCKED)
             rules.validateSettings(updated, manual = true)?.let { return@locked ChangeResult.Rejected(it) }
             val previous = settings
             val instant = clock.instant()

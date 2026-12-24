@@ -18,32 +18,26 @@ internal object EntranceCode {
         stored != null && stored == hash(format, value)
 }
 
-/** アラームの終わり方。コードを読むのが通常で、読めないときだけ歩数でも終われる。 */
+/** アラームの終わり方。コードを読むのが通常で、読めないときだけ、続けて歩いても終われる。 */
 internal object WakeMethod {
     const val QR = "qr"
     const val FALLBACK = "fallback"
     const val REST = "rest"
     const val STEPS = "steps"
 
-    /** コードを読めないときの代わりの歩数。 */
-    const val FALLBACK_STEPS = 200
+    /** コードを読めないときに、代わりに続けて歩く分数。布団の中でスマホを振って終わらせにくいように、歩数の合計では見ない。 */
+    const val FALLBACK_MIN = OutdoorWalk.MIN_RUN
 
-    /** 登録したコードがなければ、最初から歩数で終わる。 */
+    /** 登録したコードがなければ、最初から歩いて終わる。 */
     fun startsInFallback(entranceHash: String?): Boolean = entranceHash == null
 
     /**
-     * 代わりの歩数に実際に達した時刻。歩数は遅れて届くことがあるので、アプリが気づいた [now] ではなく、
-     * [from]（数え始め）から1分刻みの歩数 [perMinute] の累計が [FALLBACK_STEPS] に届いた分の終わりを使う。
-     * 1分刻みの歩数が読めない、またはまだ終わっていない分で届いたときは [now]。
+     * 続けて歩き終えた時刻。歩数は遅れて届くことがあるので、アプリが気づいた [now] ではなく、
+     * [from]（数え始め）から1分刻みの歩数 [perMinute] で [FALLBACK_MIN] 分続いた分の終わりを使う。
+     * 1分刻みの歩数が読めないときは [now]。
      */
-    fun fallbackReachedAt(from: Instant, perMinute: List<Long>?, now: Instant): Instant {
-        var total = 0L
-        perMinute.orEmpty().forEachIndexed { index, steps ->
-            total += steps
-            if (total >= FALLBACK_STEPS) return minOf(from.plus(Duration.ofMinutes(index + 1L)), now)
-        }
-        return now
-    }
+    fun fallbackReachedAt(from: Instant, perMinute: List<Long>?, now: Instant): Instant =
+        OutdoorWalk.firstRun(perMinute.orEmpty())?.let { minOf(from.plus(Duration.ofMinutes(it + 1L)), now) } ?: now
 }
 
 /** 今日は休む。長押し10秒、週2回まで（月曜始まり）。 */

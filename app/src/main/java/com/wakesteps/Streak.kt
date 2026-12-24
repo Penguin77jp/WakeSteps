@@ -118,14 +118,24 @@ object OutdoorWalk {
     fun recentlyWalking(perMinute: List<Long>): Boolean =
         perMinute.size >= 3 && perMinute.takeLast(3).all { it >= WALKING_STEPS }
 
-    private fun runs(perMinute: List<Long>): List<IntRange> {
+    /** 最初に [MIN_RUN] 分続けて歩き終えた分の添字。まだなければ null。 */
+    fun firstRun(perMinute: List<Long>): Int? = runs(perMinute).firstOrNull()?.let { it.first + MIN_RUN - 1 }
+
+    /** 最後に [MIN_RUN] 分以上続けて歩いた区間の、終わりの分の添字。なければ null。 */
+    fun lastRun(perMinute: List<Long>): Int? = runs(perMinute).lastOrNull()?.last
+
+    /** [MIN_RUN] 分続けて歩くまでの進み（分）。途切れたら、次に歩き始めた分から数え直す。 */
+    fun progress(perMinute: List<Long>): Int =
+        if (firstRun(perMinute) != null) MIN_RUN else runs(perMinute, 1).lastOrNull()?.count() ?: 0
+
+    private fun runs(perMinute: List<Long>, least: Int = MIN_RUN): List<IntRange> {
         val result = mutableListOf<IntRange>()
         var start = -1
         for (index in 0..perMinute.size) {
             val walking = index < perMinute.size && perMinute[index] >= WALKING_STEPS
             if (walking && start < 0) start = index
             if (!walking && start >= 0) {
-                if (index - start >= MIN_RUN) result += start until index
+                if (index - start >= least) result += start until index
                 start = -1
             }
         }

@@ -30,6 +30,22 @@ class MorningRoutineTest {
         assertEquals(Pace.Count(3, false), Pace.count(1_000, 3))          // 端末の再起動で累計が戻った
     }
 
+    @Test fun smallMovesStopCountingThirtyMinutesAfterTheAlarmStarts() {
+        val min = 60_000L
+        assertFalse(Pace.overdue(1_000, 1_000 + 30 * min - 1))
+        assertTrue(Pace.overdue(1_000, 1_000 + 30 * min))
+    }
+
+    @Test fun onlyANewRecentWalkQuietsAnOverdueAlarm() {
+        val min = 60_000L
+        assertFalse(Pace.walkQuiets(null, 0, 40 * min, 5))
+        assertTrue(Pace.walkQuiets(38 * min, 0, 40 * min, 5))
+        assertTrue(Pace.walkQuiets(38 * min, 36 * min, 40 * min, 5))
+        // もう数えた歩行、再通知間隔より前に終わった歩行では延びない。
+        assertFalse(Pace.walkQuiets(38 * min, 38 * min, 40 * min, 5))
+        assertFalse(Pace.walkQuiets(35 * min, 0, 40 * min, 5))
+    }
+
     @Test fun volumeRestartsAfterActivityAndRisesWithoutIt() {
         assertEquals(2, Pace.nextLevel(1, false))
         assertEquals(3, Pace.nextLevel(2, false))
