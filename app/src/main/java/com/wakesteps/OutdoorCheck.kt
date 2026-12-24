@@ -65,9 +65,7 @@ internal object OutdoorCheck {
         store.confirm?.let { if (now.toEpochMilli() > it.fireAt + 120_000L) MorningFlow.discard(context) }
         val confirming = store.confirm != null
         if (!confirming) {
-            // 起床が済んだあと（半覚醒）は10分、洗顔まで済んだ支度中は15分の窓で静止を見る。
-            val stage = MorningRoutine.stage(true, MorningStep.FACE in store.checklist, false)
-            val window = SleepWatch.windowMin(strict, MorningRoutine.windowMin(stage))
+            val window = SleepWatch.windowMin(strict)
             val steps = client?.stepsBetween(now.minus(Duration.ofMinutes(window)), now)
             val awake = context.getSystemService(PowerManager::class.java).isInteractive
             val origin = SleepWatch.origin(phase.since, phase.lastWake, store.activityAt)

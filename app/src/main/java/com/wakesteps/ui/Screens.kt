@@ -373,7 +373,7 @@ private val AlarmText = Color(0xFFF3F1EA)
 private val AlarmMuted = Color(0xFFC9CFDD)
 private val AlarmFaint = Color(0xFFA9B1C4)
 
-/** ② 鳴っている間（ロック画面の全画面表示とアプリ内で共通）。玄関のコードを読むと止まる。読めないときだけ歩数。 */
+/** ② 鳴っている間（ロック画面の全画面表示とアプリ内で共通）。歩くと静かになり、玄関のコードを読むと終わる。読めないときだけ歩数で終わる。 */
 @Composable
 fun AlarmContent(session: WakeSession, late: Boolean, restLeft: Int, hasCode: Boolean, actions: AlarmActions) {
     val remaining = max(0, session.goal - session.steps)
@@ -403,7 +403,7 @@ fun AlarmContent(session: WakeSession, late: Boolean, restLeft: Int, hasCode: Bo
                         Text("歩", color = AlarmMuted, fontSize = 16.sp)
                     }
                 }
-                Text(if (late) com.wakesteps.Coach.LATE_TITLE else "歩けば止まる", color = AlarmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(if (late) com.wakesteps.Coach.LATE_TITLE else com.wakesteps.Coach.ALARM_SCAN_TITLE, color = AlarmText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(
                     if (late) com.wakesteps.Coach.LATE_BODY else com.wakesteps.Coach.alarmFallbackHint(session.goal),
                     color = AlarmMuted, fontSize = 14.sp, textAlign = TextAlign.Center

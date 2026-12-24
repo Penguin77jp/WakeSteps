@@ -119,14 +119,18 @@ object Coach {
     const val GENTLE_STRICT_HINT = "歩くか、玄関のコードを読むと止まります。"
 
     /** 起床アラームの画面（コードが主、歩数は代わり）。 */
-    const val ALARM_SCAN_TITLE = "玄関のコードを読むと止まります"
-    const val ALARM_SCAN_HINT = "コードのところまで歩くと、体が起きてきます。"
+    const val ALARM_SCAN_TITLE = "歩くと静かになります"
+    const val ALARM_SCAN_HINT = "まずはカーテンを開けて、支度を始めよう。\n玄関のコードを読むと終わります。"
+    /** 支度で静かになっている間の一言と、また鳴る1分前の知らせ。 */
+    const val PREPARING = "動いている間は鳴りません"
+    const val SOON_TITLE = "1分後に鳴ります"
+    const val SOON_TEXT = "少し歩くと延びます。"
     const val ALARM_WRONG_CODE = "このコードではないようです。玄関のコードを映してみよう。"
     const val ALARM_NO_CAMERA = "カメラを使えません。「コードを読めないとき」から続けられます。"
     const val ALARM_ALLOW_CAMERA = "カメラを許可する"
     const val ALARM_FALLBACK_BUTTON = "コードを読めないとき"
-    fun alarmFallbackHint(steps: Int) = "${steps}歩歩くと止まります。"
-    const val ALARM_NO_CODE = "玄関のコードは設定で登録できます。それまでは歩数で止まります。"
+    fun alarmFallbackHint(steps: Int) = "${steps}歩歩くと終わります。"
+    const val ALARM_NO_CODE = "玄関のコードは設定で登録できます。それまでは歩数で終わります。"
     const val REST_BUTTON = "今日は休む"
     const val REST_HOLD = "10秒押し続けると、今日は休みます。休む日も、体を整える一部です。"
     fun restLeft(count: Int) = "今週あと${count}回"
@@ -173,6 +177,7 @@ object Coach {
         MorningStep.CURTAIN -> "カーテンを開ける"
         MorningStep.FACE -> "顔を洗う"
         MorningStep.CLOTHES -> "着替える"
+        MorningStep.ENTRANCE -> "玄関のコードを読む"
         MorningStep.OUTSIDE -> MORNING_HEADLINE
     }
 
@@ -180,6 +185,7 @@ object Coach {
         MorningStep.CURTAIN -> "部屋が明るくなると自動でチェック"
         MorningStep.FACE -> "鏡に映った顔でチェック。画像は保存しません"
         MorningStep.CLOTHES -> ""
+        MorningStep.ENTRANCE -> "読むとアラームが終わります。そのまま外へ"
         MorningStep.OUTSIDE -> "外を歩くと自動でチェック"
     }
 
@@ -187,6 +193,7 @@ object Coach {
         MorningStep.CURTAIN -> "カーテン"
         MorningStep.FACE -> "洗顔"
         MorningStep.CLOTHES -> "着替え"
+        MorningStep.ENTRANCE -> "玄関"
         MorningStep.OUTSIDE -> "外へ"
     }
 

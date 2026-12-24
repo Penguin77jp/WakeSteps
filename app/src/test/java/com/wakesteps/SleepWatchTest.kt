@@ -33,8 +33,6 @@ class SleepWatchTest {
 
     @Test fun windowFollowsTheStageAndPhoneInBedNeedsTheScreenOn() {
         // 支度中は15分の窓。14分では判定しない。
-        assertEquals(10, MorningRoutine.windowMin(MorningStage.HALF))
-        assertEquals(15, MorningRoutine.windowMin(MorningStage.PREP))
         assertFalse(SleepWatch.still(since, min(14), 15, 0, false, null))
         assertTrue(SleepWatch.still(since, min(15), 15, 0, false, null))
         // 布団でスマホ：画面オンで動いていない。音を鳴らす静止とは排他。
@@ -67,8 +65,8 @@ class SleepWatchTest {
     @Test fun strictFirstThirtyMinutesUseFourMinuteWindowAndIgnoreTheScreen() {
         assertTrue(SleepWatch.strict(since, min(29)))
         assertFalse(SleepWatch.strict(since, min(30)))
-        assertEquals(4L, SleepWatch.windowMin(true, 15))
-        assertEquals(15L, SleepWatch.windowMin(false, 15))
+        assertEquals(4L, SleepWatch.windowMin(true))
+        assertEquals(10L, SleepWatch.windowMin(false))
         assertEquals(1L, SleepWatch.checkMin(true))
         assertEquals(5L, SleepWatch.checkMin(false))
         assertEquals(2L, SleepWatch.confirmMin(true))

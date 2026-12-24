@@ -9,17 +9,37 @@ class MorningRoutineTest {
     private val now = Instant.parse("2026-12-01T22:30:00Z")
     private fun show(
         phase: Boolean = true, ringing: Boolean = false, call: Boolean = false, shown: Boolean = false,
-        dismissed: Instant? = null, gentle: Boolean = false, indoor: Boolean = false, walking: Boolean = false
-    ) = MorningRoutine.shouldShow(phase, ringing, call, shown, dismissed, now, gentle, indoor, walking)
+        dismissed: Instant? = null, gentle: Boolean = false, entrance: Boolean = false, walking: Boolean = false,
+        inBed: Boolean = false
+    ) = MorningRoutine.shouldShow(phase, ringing, call, shown, dismissed, now, gentle, entrance, walking, inBed)
 
-    @Test fun lightAloneDoesNotMakeItHalfAwake() {
-        // 30歩に届くまでは、洗顔が済んでいても布団のまま。光（カーテン）は条件に入らない。
-        assertEquals(MorningStage.BED, MorningRoutine.stage(false, false, false))
-        assertEquals(MorningStage.BED, MorningRoutine.stage(false, true, false))
-        assertEquals(MorningStage.HALF, MorningRoutine.stage(true, false, false))
-        assertEquals(MorningStage.PREP, MorningRoutine.stage(true, true, false))
-        assertEquals(MorningStage.DONE, MorningRoutine.stage(true, true, true))
-        assertEquals(MorningStage.DONE, MorningRoutine.stage(false, false, true))
+    private fun session(ringing: Boolean, activeAt: Long) = WakeSession(
+        1, 1, 0, 5, 0, ringing, 0, 0, LocalDate.of(2026, 12, 2), java.time.LocalTime.of(7, 0), activeAt = activeAt
+    )
+
+    @Test fun preparingNeedsActivityNotJustSilence() {
+        assertFalse(session(ringing = true, activeAt = 0).preparing)
+        assertFalse(session(ringing = false, activeAt = 0).preparing)   // 「音を止める」だけ
+        assertTrue(session(ringing = false, activeAt = 5).preparing)
+    }
+
+    @Test fun twentyStepsSinceTheLastActivityCount() {
+        assertEquals(Pace.Count(1_000, false), Pace.count(null, 1_000))   // 数え始め
+        assertEquals(Pace.Count(1_000, false), Pace.count(1_000, 1_019))
+        assertEquals(Pace.Count(1_020, true), Pace.count(1_000, 1_020))
+        assertEquals(Pace.Count(3, false), Pace.count(1_000, 3))          // 端末の再起動で累計が戻った
+    }
+
+    @Test fun volumeRestartsAfterActivityAndRisesWithoutIt() {
+        assertEquals(2, Pace.nextLevel(1, false))
+        assertEquals(3, Pace.nextLevel(2, false))
+        assertEquals(1, Pace.nextLevel(3, true))
+    }
+
+    @Test fun entranceFollowsWakingNotTheSavedList() {
+        val done = setOf(MorningStep.CURTAIN)
+        assertEquals(done + MorningStep.ENTRANCE, MorningRoutine.withEntrance(done, true))
+        assertEquals(done, MorningRoutine.withEntrance(done + MorningStep.ENTRANCE, false))
     }
 
     @Test fun progressIsPerDayAndSurvivesRewake() {
@@ -36,9 +56,10 @@ class MorningRoutineTest {
         assertEquals(MorningStep.CURTAIN, MorningRoutine.next(emptySet()))
         assertEquals(MorningStep.CLOTHES, MorningRoutine.next(setOf(MorningStep.CURTAIN, MorningStep.FACE)))
         assertEquals(MorningStep.FACE, MorningRoutine.next(setOf(MorningStep.CURTAIN, MorningStep.CLOTHES)))
-        assertEquals(MorningStep.OUTSIDE, MorningRoutine.next(MorningRoutine.INDOOR.toSet()))
-        assertTrue(MorningRoutine.indoorDone(MorningRoutine.INDOOR.toSet()))
-        assertFalse(MorningRoutine.indoorDone(setOf(MorningStep.CURTAIN)))
+        assertEquals(MorningStep.ENTRANCE, MorningRoutine.next(setOf(MorningStep.CURTAIN, MorningStep.FACE, MorningStep.CLOTHES)))
+        // 先にコードを読んだら、残りの手順は求めない。
+        assertEquals(MorningStep.OUTSIDE, MorningRoutine.next(setOf(MorningStep.ENTRANCE)))
+        assertNull(MorningRoutine.next(MorningStep.entries.toSet()))
     }
 
     @Test fun lightNeedsEightyLuxForTwoAndAHalfSeconds() {
@@ -80,9 +101,10 @@ class MorningRoutineTest {
         assertTrue(show(dismissed = now.minusSeconds(60), gentle = true))
     }
 
-    @Test fun staysQuietOnceIndoorStepsAreDoneOnCallsAndWhileWalking() {
-        assertFalse(show(indoor = true))
-        assertFalse(show(indoor = true, gentle = true))
+    @Test fun staysQuietAfterTheEntranceOnCallsAndWhileWalking() {
+        assertFalse(show(entrance = true))
+        assertTrue(show(entrance = true, gentle = true))
+        assertTrue(show(entrance = true, inBed = true))
         assertFalse(show(call = true))
         assertFalse(show(walking = true))
         assertFalse(show(shown = true))

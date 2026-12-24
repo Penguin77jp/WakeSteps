@@ -13,6 +13,7 @@ internal object SleepWatch {
     const val STILL_STEPS = 5L
     const val COOLDOWN_MIN = 10L
     const val CONFIRM_MIN = 3L
+    const val WINDOW_MIN = 10L
 
     /** 直近の起床から30分は厳しく見る：窓4分・1分おきの確認・確認の待ちは2分。 */
     const val STRICT_MIN = 30L
@@ -30,14 +31,14 @@ internal object SleepWatch {
      */
     fun strictNow(phase: OutdoorPhase?, now: Instant): Boolean = phase == null || strict(phase.lastWake, now)
 
-    fun windowMin(strict: Boolean, stageWindow: Long): Long = if (strict) STRICT_WINDOW_MIN else stageWindow
+    fun windowMin(strict: Boolean): Long = if (strict) STRICT_WINDOW_MIN else WINDOW_MIN
     fun checkMin(strict: Boolean): Long = if (strict) STRICT_CHECK_MIN else CHECK_MIN
     fun confirmMin(strict: Boolean): Long = if (strict) STRICT_CONFIRM_MIN else CONFIRM_MIN
 
     /** 確認中に歩いたとみなす歩数。厳しい間は20歩。 */
     fun walkSteps(strict: Boolean): Long = if (strict) STRICT_WALK_STEPS else STILL_STEPS
 
-    /** 監視の起点。起床、直近の起床セッションの終わり、室内の手順などの活動のうち、いちばん遅い時刻。 */
+    /** 監視の起点。起床、直近の起床セッションの終わり、顔の検出などの活動のうち、いちばん遅い時刻。 */
     fun origin(since: Instant, lastWake: Instant?, activityAt: Instant? = null): Instant =
         listOfNotNull(since, lastWake, activityAt).max()
 

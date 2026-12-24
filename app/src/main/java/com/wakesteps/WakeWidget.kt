@@ -75,7 +75,7 @@ internal object WidgetUpdater {
             records.count { it.success == true },
             repository.lastSevenDays().map { (date, status) -> WidgetRules.dayLabel(date) to status },
             records.firstOrNull { it.date == now.toLocalDate() }, repository.nextWake, WakeStore(context).checklist,
-            GuardStore(context).problems.isNotEmpty()
+            GuardStore(context).problems.isNotEmpty(), repository.activeSession
         )
     }
 
@@ -126,10 +126,10 @@ internal object WidgetUpdater {
                 setTextViewText(R.id.big, "${model.minutes}")
                 setTextViewText(R.id.unit, "/ ${model.target}分")
                 setProgressBar(R.id.bar, 100, percent(model), false)
-                val circles = intArrayOf(R.id.step0, R.id.step1, R.id.step2, R.id.step3)
-                val icons = intArrayOf(R.id.icon0, R.id.icon1, R.id.icon2, R.id.icon3)
-                val labels = intArrayOf(R.id.label0, R.id.label1, R.id.label2, R.id.label3)
-                val glyphs = intArrayOf(R.drawable.widget_ic_sun, R.drawable.widget_ic_face, R.drawable.widget_ic_shirt, R.drawable.widget_ic_walk)
+                val circles = intArrayOf(R.id.step0, R.id.step1, R.id.step2, R.id.step3, R.id.step4)
+                val icons = intArrayOf(R.id.icon0, R.id.icon1, R.id.icon2, R.id.icon3, R.id.icon4)
+                val labels = intArrayOf(R.id.label0, R.id.label1, R.id.label2, R.id.label3, R.id.label4)
+                val glyphs = intArrayOf(R.drawable.widget_ic_sun, R.drawable.widget_ic_face, R.drawable.widget_ic_shirt, R.drawable.widget_ic_door, R.drawable.widget_ic_walk)
                 MorningStep.entries.forEachIndexed { i, step ->
                     val done = step in model.done
                     setImageViewResource(circles[i], if (done) R.drawable.widget_step_on else R.drawable.widget_step_off)

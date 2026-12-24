@@ -23,6 +23,7 @@ private const val ACTION_BEDTIME = "com.wakesteps.BEDTIME"
 private const val ACTION_DAILY = "com.wakesteps.DAILY"
 private const val ACTION_REMINDER = "com.wakesteps.REMINDER"
 private const val ACTION_RESUME = "com.wakesteps.RESUME"
+private const val ACTION_SOON = "com.wakesteps.SOON"
 private const val ACTION_OUTDOOR = "com.wakesteps.OUTDOOR"
 private const val ACTION_NOON = "com.wakesteps.NOON"
 private const val ACTION_CONFIRM = "com.wakesteps.CONFIRM"
@@ -154,6 +155,9 @@ class AlarmSchedule(private val context: Context) {
         val at = System.currentTimeMillis() + delay
         val elapsed = SystemClock.elapsedRealtime() + delay
         if (schedule(ACTION_REMINDER, at, session.id)) store.recordReminder(at, elapsed, ring)
+        // 支度で静かになっている間だけ、鳴る1分前に知らせる。
+        val warn = Pace.WARN_SEC * 1_000L
+        if (store.session?.preparing == true && delay > warn) schedule(ACTION_SOON, at - warn, session.id) else cancel(ACTION_SOON)
     }
 
     fun resumeTracking(session: WakeSession) {
@@ -163,6 +167,7 @@ class AlarmSchedule(private val context: Context) {
     fun cancelReminder() {
         cancel(ACTION_REMINDER)
         cancel(ACTION_RESUME)
+        cancel(ACTION_SOON)
     }
 
     private fun schedule(action: String, at: Long, session: Long = 0, alarmClock: Boolean = false): Boolean {
@@ -273,6 +278,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 NightService.stop(context)
                 schedule.remindAfter(started, started.interval * 60_000L)
                 WakeService.refresh(context, started.id, firstRing = true)
+                WidgetUpdater.update(context)
             }
             ACTION_NIGHT -> {
                 val at = intent.getLongExtra(TRIGGER_AT, 0)
@@ -284,8 +290,14 @@ class AlarmReceiver : BroadcastReceiver() {
             ACTION_REMINDER -> {
                 if (session == null || session.id != intent.getLongExtra(SESSION_ID, 0)) return
                 if (session.reminderAt != intent.getLongExtra(TRIGGER_AT, 0)) return
-                schedule.remindAfter(session, session.interval * 60_000L, ring = true)
-                WakeService.refresh(context, session.id)
+                // 静かなときは、鳴らす前にサービスが歩数をもう一度確かめる。次の予約は、先に入れておく。
+                schedule.remindAfter(session, session.interval * 60_000L, ring = session.ringing)
+                if (session.ringing) WakeService.refresh(context, session.id) else WakeService.due(context, session.id)
+            }
+            ACTION_SOON -> {
+                if (session == null || session.id != intent.getLongExtra(SESSION_ID, 0) || !session.preparing) return
+                if (session.reminderAt - Pace.WARN_SEC * 1_000L != intent.getLongExtra(TRIGGER_AT, 0)) return
+                WakeService.soon(context, session.id)
             }
             ACTION_RESUME -> {
                 if (session != null && session.id == intent.getLongExtra(SESSION_ID, 0)) {

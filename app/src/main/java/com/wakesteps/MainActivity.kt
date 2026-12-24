@@ -169,6 +169,8 @@ class MainActivity : ComponentActivity() {
                         delay(30_000)
                     }
                 }
+                // また鳴ったあとは、閉じていた朝のTODOをもう一度出す。
+                LaunchedEffect(screen) { if (screen == Screen.ALARM) morningClosed = false }
                 // アラームが鳴っている間だけは、ボトムナビを出さずに全画面で表示する。許可が欠けていても止められるように先に見る。
                 if (screen == Screen.ALARM) {
                     state.session?.let { session ->

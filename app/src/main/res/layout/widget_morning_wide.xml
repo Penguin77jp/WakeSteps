@@ -21,28 +21,35 @@
 <ImageView android:id="@+id/step0" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/widget_step_off" android:contentDescription="@null" />
 <ImageView android:id="@+id/icon0" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="center" android:src="@drawable/widget_ic_sun" android:contentDescription="@null" />
 </FrameLayout>
-<TextView android:id="@+id/label0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="カーテン" android:textColor="#6B5A49" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="11sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
+<TextView android:id="@+id/label0" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="カーテン" android:textColor="#6B5A49" android:textSize="10sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="10sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
 </LinearLayout>
 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal" >
 <FrameLayout android:layout_width="30dp" android:layout_height="30dp">
 <ImageView android:id="@+id/step1" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/widget_step_off" android:contentDescription="@null" />
 <ImageView android:id="@+id/icon1" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="center" android:src="@drawable/widget_ic_face" android:contentDescription="@null" />
 </FrameLayout>
-<TextView android:id="@+id/label1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="洗顔" android:textColor="#6B5A49" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="11sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
+<TextView android:id="@+id/label1" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="洗顔" android:textColor="#6B5A49" android:textSize="10sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="10sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
 </LinearLayout>
 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal" >
 <FrameLayout android:layout_width="30dp" android:layout_height="30dp">
 <ImageView android:id="@+id/step2" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/widget_step_off" android:contentDescription="@null" />
 <ImageView android:id="@+id/icon2" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="center" android:src="@drawable/widget_ic_shirt" android:contentDescription="@null" />
 </FrameLayout>
-<TextView android:id="@+id/label2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="着替え" android:textColor="#6B5A49" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="11sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
+<TextView android:id="@+id/label2" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="着替え" android:textColor="#6B5A49" android:textSize="10sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="10sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
 </LinearLayout>
 <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal" >
 <FrameLayout android:layout_width="30dp" android:layout_height="30dp">
 <ImageView android:id="@+id/step3" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/widget_step_off" android:contentDescription="@null" />
-<ImageView android:id="@+id/icon3" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="center" android:src="@drawable/widget_ic_walk" android:contentDescription="@null" />
+<ImageView android:id="@+id/icon3" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="center" android:src="@drawable/widget_ic_door" android:contentDescription="@null" />
 </FrameLayout>
-<TextView android:id="@+id/label3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="外へ" android:textColor="#6B5A49" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="11sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
+<TextView android:id="@+id/label3" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="玄関" android:textColor="#6B5A49" android:textSize="10sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="10sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal" >
+<FrameLayout android:layout_width="30dp" android:layout_height="30dp">
+<ImageView android:id="@+id/step4" android:layout_width="30dp" android:layout_height="30dp" android:src="@drawable/widget_step_off" android:contentDescription="@null" />
+<ImageView android:id="@+id/icon4" android:layout_width="16dp" android:layout_height="16dp" android:layout_gravity="center" android:src="@drawable/widget_ic_walk" android:contentDescription="@null" />
+</FrameLayout>
+<TextView android:id="@+id/label4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="外へ" android:textColor="#6B5A49" android:textSize="10sp" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="10sp" android:autoSizeStepGranularity="1sp" android:layout_marginTop="2dp"/>
 </LinearLayout>
 </LinearLayout>
 </LinearLayout>

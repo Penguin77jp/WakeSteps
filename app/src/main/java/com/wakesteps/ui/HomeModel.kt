@@ -146,7 +146,8 @@ fun route(ui: HomeUi, celebrated: LocalDate?): Screen {
     val today = ui.now.toLocalDate()
     val noon = today.atTime(RECOVERY_DEADLINE).atZone(ui.now.zone)
     val record = ui.today
-    if (ui.session != null) return Screen.ALARM
+    // 支度で静かになっている間は、朝のTODO。
+    ui.session?.let { return if (it.preparing) Screen.MORNING else Screen.ALARM }
     ui.phase?.takeIf { it.date == today }?.let { phase ->
         return if (ui.now.toInstant() <= successDeadline(phase.scheduled)) Screen.MORNING else Screen.RECOVERY
     }

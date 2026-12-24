@@ -47,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -91,6 +92,9 @@ import com.wakesteps.MorningFlow
 import com.wakesteps.MorningRoutine
 import com.wakesteps.MorningService
 import com.wakesteps.MorningStep
+import com.wakesteps.WakeService
+import com.wakesteps.WakeSession
+import com.wakesteps.alarmActions
 import com.wakesteps.SleepLog
 import com.wakesteps.WakeRepository
 import com.wakesteps.WakeStore
@@ -121,6 +125,7 @@ private fun filled(path: String): ImageVector = ImageVector.Builder(
 private val SunIcon = filled("M12,7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5 5,-2.24 5,-5 -2.24,-5 -5,-5zM2,13h2c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1H2c-0.55,0 -1,0.45 -1,1s0.45,1 1,1zM20,13h2c0.55,0 1,-0.45 1,-1s-0.45,-1 -1,-1h-2c-0.55,0 -1,0.45 -1,1s0.45,1 1,1zM11,2v2c0,0.55 0.45,1 1,1s1,-0.45 1,-1V2c0,-0.55 -0.45,-1 -1,-1s-1,0.45 -1,1zM11,20v2c0,0.55 0.45,1 1,1s1,-0.45 1,-1v-2c0,-0.55 -0.45,-1 -1,-1s-1,0.45 -1,1z")
 private val FaceIcon = filled("M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zM12,20c-4.41,0 -8,-3.59 -8,-8s3.59,-8 8,-8 8,3.59 8,8 -3.59,8 -8,8zM9,9.5m-1.5,0a1.5,1.5 0,1 1,3 0a1.5,1.5 0,1 1,-3 0M15,9.5m-1.5,0a1.5,1.5 0,1 1,3 0a1.5,1.5 0,1 1,-3 0M12,17.5c2.33,0 4.31,-1.46 5.11,-3.5H6.89c0.8,2.04 2.78,3.5 5.11,3.5z")
 private val ShirtIcon = filled("M16,3l-4,2 -4,-2 -5,3 2,5 3,-1v10h8V10l3,1 2,-5z")
+private val DoorIcon = filled("M14,6v15H3v-2h2V3h9v1h5v15h2v2h-4V6H14zM10,11v2h2v-2H10z")
 private val StepWalkIcon = filled("M13.5,5.5c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM9.8,8.9L7,23h2.1l1.8,-8 2.1,2v6h2v-7.5l-2.1,-2 0.6,-3C14.8,12 16.8,13 19,13v-2c-1.9,0 -3.5,-1 -4.3,-2.4l-1,-1.6c-0.4,-0.6 -1,-1 -1.7,-1 -0.3,0 -0.5,0.1 -0.8,0.1L6,8.3V13h2V9.6l1.8,-0.7")
 private val FilledCheck = filled("M9,16.2L4.8,12l-1.4,1.4L9,19 21,7l-1.4,-1.4z")
 
@@ -128,12 +133,14 @@ private fun icon(step: MorningStep) = when (step) {
     MorningStep.CURTAIN -> SunIcon
     MorningStep.FACE -> FaceIcon
     MorningStep.CLOTHES -> ShirtIcon
+    MorningStep.ENTRANCE -> DoorIcon
     MorningStep.OUTSIDE -> StepWalkIcon
 }
 
 /**
- * 朝のTODO。次の1つだけを大きく、残りを下に小さく出す。ロック画面の上の専用画面と、アプリ内の朝の画面で共通。
- * 何か操作したら「起きてる」と同じ応答になり、二度寝の確認は解除される。
+ * 朝のTODO。支度で静かになってから、外歩きの達成か正午まで出す。次の1つだけを大きく、残りを下に小さく出す。
+ * ロック画面の上の専用画面と、アプリ内の朝の画面で共通。
+ * 起床から30分を過ぎたあとは、何か操作したら「起きてる」と同じ応答になり、二度寝の確認は解除される。
  */
 @Composable
 fun MorningTodo(onClose: () -> Unit, onEnd: () -> Unit) {
@@ -148,26 +155,31 @@ fun MorningTodo(onClose: () -> Unit, onEnd: () -> Unit) {
     }
     LaunchedEffect(Unit) { while (true) { delay(30_000); tick++ } }
     val phase = remember(tick) { store.outdoorPhase }
+    val session = remember(tick) { store.session }
     val saved = remember(tick) { store.checklist }
     // 外歩きを達成して終わったときだけ、全部済みを少し見せてから閉じる。正午や二度寝の鳴らし直しではすぐ閉じる。
-    val reached = phase == null && store.session == null &&
+    val reached = phase == null && session == null &&
         remember(tick) { repository.dailyRecords().firstOrNull { it.date == LocalDate.now() }?.outdoorReachedAt != null }
     val done = if (reached) MorningStep.entries.toSet() else saved
     val nowTime = remember(tick) { LocalTime.now() }
     val deadline = remember(tick) {
-        phase?.let { openDeadline(it.date, it.scheduled, java.time.ZoneId.systemDefault(), java.time.Instant.now()) }
+        val zone = java.time.ZoneId.systemDefault()
+        val (date, scheduled) = phase?.let { it.date to it.scheduled } ?: session?.let { it.date to it.scheduledAt(zone) }
+            ?: return@remember null
+        openDeadline(date, scheduled, zone, java.time.Instant.now())
     }
-    LaunchedEffect(phase == null) { if (phase == null) { if (reached) delay(1_200); onEnd() } }
+    val over = phase == null && session == null
+    LaunchedEffect(over) { if (over) { if (reached) delay(1_200); onEnd() } }
     BackHandler(onBack = onClose)
 
     var chosen by remember { mutableStateOf<MorningStep?>(null) }
     val current = chosen?.takeIf { it !in done } ?: MorningRoutine.next(done) ?: MorningStep.OUTSIDE
     val target = phase?.target ?: store.settings.outdoorMin
-    val minutes = phase?.minutes ?: 0
-    fun check(step: MorningStep) {
-        // 手順を済ませたことは活動として数える（厳しく見る30分は、静止の窓も数え直す）。
+    val minutes = phase?.minutes ?: session?.walked ?: 0
+    /** [seen] は顔を検出したとき。布団の中でもできるほかのチェックは、活動として数えない。 */
+    fun check(step: MorningStep, seen: Boolean = false) {
         MorningFlow.answer(context)
-        MorningFlow.activity(context)
+        if (seen) store.session?.let { WakeService.active(context, it.id) } ?: MorningFlow.activity(context)
         store.checkStep(step)
         chosen = null
         tick++
@@ -219,13 +231,14 @@ fun MorningTodo(onClose: () -> Unit, onEnd: () -> Unit) {
                 ) {
                     when (current) {
                         MorningStep.CURTAIN -> CurtainCard { check(MorningStep.CURTAIN) }
-                        MorningStep.FACE -> FaceCard { check(MorningStep.FACE) }
+                        MorningStep.FACE -> FaceCard { seen -> check(MorningStep.FACE, seen) }
                         MorningStep.CLOTHES -> {
                             StepHead(MorningStep.CLOTHES)
                             Button(onClick = { check(MorningStep.CLOTHES) }, colors = accentButton(DayPalette)) {
                                 Text(Coach.CLOTHES_BUTTON, fontWeight = FontWeight.Bold)
                             }
                         }
+                        MorningStep.ENTRANCE -> session?.let { EntranceCard(it, store) }
                         MorningStep.OUTSIDE -> {
                             ProgressRing(minutes / target.toFloat(), Orange, Track, 140.dp, 12.dp) {
                                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -234,7 +247,7 @@ fun MorningTodo(onClose: () -> Unit, onEnd: () -> Unit) {
                                 }
                             }
                             Text(Coach.stepHint(MorningStep.OUTSIDE), color = Soft, fontSize = 14.sp)
-                            if (MorningRoutine.indoorDone(done) && phase != null) {
+                            if (MorningStep.ENTRANCE in done && phase != null) {
                                 val sleepiness = remember(tick) {
                                     repository.dailyRecords().firstOrNull { it.date == LocalDate.now() }?.sleepiness
                                 }
@@ -287,7 +300,7 @@ private fun StepHead(step: MorningStep) {
 private fun StepDot(step: MorningStep, done: Boolean, current: Boolean, onClick: () -> Unit) {
     val label = Coach.stepLabel(step)
     Column(
-        Modifier.clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 4.dp)
+        Modifier.clickable(onClick = onClick).padding(horizontal = 4.dp, vertical = 4.dp)
             .semantics { contentDescription = label + if (done) "、済み" else "" },
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -350,9 +363,47 @@ private fun CurtainCard(onPass: () -> Unit) {
     }
 }
 
-/** 外カメラを鏡に向けて、映った自分の顔を端末の中だけで検出する。画像は保存しない。 */
+/** 玄関のコードを読む。読むと起床が済んで「外へ」に進む。読めないときと、コードを登録していないときは歩数で終える。 */
 @Composable
-private fun FaceCard(onPass: () -> Unit) {
+private fun EntranceCard(session: WakeSession, store: WakeStore) {
+    val context = LocalContext.current
+    val actions = alarmActions(context, store, session)
+    var scanning by remember { mutableStateOf(false) }
+    var wrong by remember { mutableStateOf(false) }
+    if (session.fallback) {
+        val remaining = (session.goal - session.steps).coerceAtLeast(0)
+        ProgressRing(session.steps / session.goal.toFloat(), Orange, Track, 140.dp, 12.dp) {
+            Column(
+                Modifier.semantics { contentDescription = "あと${remaining}歩" },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("あと", color = Soft, fontSize = 13.sp)
+                Text("$remaining", color = Ink, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+                Text("歩", color = Soft, fontSize = 13.sp)
+            }
+        }
+        Text(Coach.alarmFallbackHint(session.goal), color = Soft, fontSize = 14.sp, textAlign = TextAlign.Center)
+        if (store.entranceHash == null) Text(Coach.ALARM_NO_CODE, color = Soft, fontSize = 12.sp, textAlign = TextAlign.Center)
+        return
+    }
+    if (scanning) {
+        ScannerPanel(
+            onCode = { format, value -> wrong = !actions.onCode(format, value) },
+            modifier = Modifier.fillMaxWidth(), textColor = Ink
+        )
+        if (wrong) Text(Coach.ALARM_WRONG_CODE, color = Current, fontSize = 14.sp, textAlign = TextAlign.Center)
+    } else {
+        StepHead(MorningStep.ENTRANCE)
+        Button(onClick = { scanning = true }, colors = accentButton(DayPalette)) {
+            Text(Coach.CAMERA_BUTTON, fontWeight = FontWeight.Bold)
+        }
+    }
+    TextButton(onClick = actions.onFallback) { Text(Coach.ALARM_FALLBACK_BUTTON, color = Soft) }
+}
+
+/** 外カメラを鏡に向けて、映った自分の顔を端末の中だけで検出する。画像は保存しない。[onPass] には、顔を検出したかを渡す。 */
+@Composable
+private fun FaceCard(onPass: (seen: Boolean) -> Unit) {
     val context = LocalContext.current
     var cameraOn by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
@@ -369,7 +420,7 @@ private fun FaceCard(onPass: () -> Unit) {
     }
     if (cameraOn && !unavailable) {
         FaceCamera(
-            onPass = { cameraOn = false; onPass() },
+            onPass = { cameraOn = false; onPass(true) },
             onUnavailable = { cameraOn = false; unavailable = true }
         )
         Text(Coach.CAMERA_GUIDE, color = Ink, fontSize = 14.sp, textAlign = TextAlign.Center)
@@ -378,7 +429,7 @@ private fun FaceCard(onPass: () -> Unit) {
     }
     StepHead(MorningStep.FACE)
     if (unavailable) {
-        Button(onClick = onPass, colors = accentButton(DayPalette)) { Text("できた", fontWeight = FontWeight.Bold) }
+        Button(onClick = { onPass(false) }, colors = accentButton(DayPalette)) { Text("できた", fontWeight = FontWeight.Bold) }
         return
     }
     Button(

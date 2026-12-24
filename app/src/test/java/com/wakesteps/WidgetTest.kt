@@ -80,8 +80,22 @@ class WidgetTest {
         assertEquals(done, model.done)
         assertEquals("次は着替え", model.nextLabel)
         assertEquals("次はカーテン", build(at(7, 20), phase()).nextLabel)
-        val all = WidgetRules.build(at(7, 20), settings, phase(), 12, 48, week, null, null, MorningRoutine.INDOOR.toSet())
+        val all = WidgetRules.build(at(7, 20), settings, phase(), 12, 48, week, null, null, setOf(MorningStep.ENTRANCE))
         assertEquals("次は外へ", all.nextLabel)
+    }
+
+    @Test fun morningStartsWithTheAlarm() {
+        val session = WakeSession(1, 1, 0, 5, 0, true, 0, 0, LocalDate.of(2026, 12, 1), LocalTime.of(7, 0), walked = 3)
+        fun waking(now: ZonedDateTime) =
+            WidgetRules.build(now, settings, null, 12, 48, week, null, settings.nextWake(now), session = session)
+        val model = waking(at(7, 1))
+        assertEquals(WidgetMode.MORNING, model.mode)
+        assertEquals("8:30 までに歩き終えると達成", model.morningSub)
+        assertEquals(3, model.minutes)
+        assertEquals("次はカーテン", model.nextLabel)
+        assertEquals("", waking(at(8, 31)).morningSub)
+        assertEquals(WidgetMode.DAY, waking(at(12)).mode)
+        assertEquals(WidgetMode.NIGHT, waking(at(6, 0, day = 2)).mode)
     }
 
     @Test fun dayShowsStreakTotalAndNext() {

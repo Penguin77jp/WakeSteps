@@ -40,6 +40,7 @@ private const val GENTLE_CHANNEL = "gentle_check"
 private const val MORNING_ID = 5
 private const val GENTLE_ID = 6
 private const val PROMPT_ID = 7
+private const val SOON_ID = 8
 private const val PROMPT_CHANNEL = "morning_prompt"
 private const val ACTION_GENTLE = "com.wakesteps.GENTLE"
 private const val GENTLE_SOUND_MAX_MS = 30_000L
@@ -113,7 +114,7 @@ internal object MorningFlow {
     }
 
     /**
-     * 歩いた、室内の手順を終えた、玄関のコードを読んだ。起きている確かな印なので、確認を取り消し、
+     * 歩いた、顔を検出した、玄関のコードを読んだ。起きている確かな印なので、確認を取り消し、
      * 静止を見る窓をこの時刻から数え直す。
      */
     fun activity(context: Context) {
@@ -172,6 +173,24 @@ internal object MorningFlow {
         context.getSystemService(NotificationManager::class.java).cancel(GENTLE_ID)
     }
 
+    /** 支度中に動きが止まり、1分後に鳴る。弱い振動と通知で知らせる。 */
+    fun postSoon(context: Context) {
+        weakVibration(context)
+        if (!canNotify(context)) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        createChannels(manager)
+        manager.notify(SOON_ID, Notification.Builder(context, GENTLE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(Coach.SOON_TITLE)
+            .setContentText(Coach.SOON_TEXT)
+            .setContentIntent(todoIntent(context))
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setTimeoutAfter(Pace.WARN_SEC * 1_000L)
+            .build())
+    }
+
+    fun cancelSoon(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(SOON_ID)
+
     fun cancelPrompt(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(PROMPT_ID)
 
     fun createChannels(manager: NotificationManager) {
@@ -215,12 +234,13 @@ internal object MorningLauncher {
         val store = WakeStore(context)
         val now = Instant.now()
         val phase = store.outdoorPhase
+        val session = store.session
         val show = MorningRoutine.shouldShow(
-            phaseActive = WidgetRules.phaseActive(phase, now.atZone(ZoneId.systemDefault())),
-            ringing = store.session != null, inCall = inCall(context), shownThisScreenOn = shownThisScreenOn && !again,
+            active = session?.preparing == true || WidgetRules.phaseActive(phase, now.atZone(ZoneId.systemDefault())),
+            ringing = session != null && !session.preparing, inCall = inCall(context), shownThisScreenOn = shownThisScreenOn && !again,
             dismissedAt = store.morningDismissedAt, now = now, gentlePending = store.confirm != null,
-            indoorDone = MorningRoutine.indoorDone(store.checklist),
-            walking = store.walkingUntil?.let { now < it } == true
+            entranceDone = MorningStep.ENTRANCE in store.checklist,
+            walking = store.walkingUntil?.let { now < it } == true, phoneInBed = again
         )
         if (!show) return false
         shownThisScreenOn = true
@@ -242,7 +262,8 @@ internal object MorningLauncher {
         MorningFlow.createChannels(manager)
         val phase = store.outdoorPhase
         val (title, text) = Coach.residentText(
-            MorningRoutine.next(store.checklist) ?: MorningStep.OUTSIDE, phase?.minutes ?: 0, phase?.target ?: store.settings.outdoorMin
+            MorningRoutine.next(store.checklist) ?: MorningStep.OUTSIDE, phase?.minutes ?: store.session?.walked ?: 0,
+            phase?.target ?: store.settings.outdoorMin
         )
         manager.notify(PROMPT_ID, Notification.Builder(context, PROMPT_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
@@ -253,6 +274,27 @@ internal object MorningLauncher {
             .build())
     }
 }
+
+/** 弱い振動を1回。途中で止めるときは、返した [Vibrator] を使う。 */
+private fun weakVibration(context: Context): Vibrator? {
+    val device = if (Build.VERSION.SDK_INT >= 31) {
+        context.getSystemService(VibratorManager::class.java).defaultVibrator
+    } else {
+        @Suppress("DEPRECATION") context.getSystemService(Vibrator::class.java)
+    }
+    if (!device.hasVibrator()) return null
+    val amplitude = if (device.hasAmplitudeControl()) 60 else VibrationEffect.DEFAULT_AMPLITUDE
+    device.vibrate(
+        VibrationEffect.createWaveform(longArrayOf(0, 250, 300, 250), intArrayOf(0, amplitude, 0, amplitude), -1),
+        alarmAudio()
+    )
+    return device
+}
+
+private fun alarmAudio() = AudioAttributes.Builder()
+    .setUsage(AudioAttributes.USAGE_ALARM)
+    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+    .build()
 
 /** 通話・着信中か。朝の画面も夜の画面も、この間は出さない。 */
 internal fun inCall(context: Context): Boolean {
@@ -395,7 +437,7 @@ class MorningService : Service() {
         if (gentle?.isActive == true) return
         val confirm = store.confirm ?: return
         gentle = scope.launch {
-            weakVibration()
+            vibrator = weakVibration(this@MorningService)
             val started = SystemClock.elapsedRealtime()
             playSound()
             // 確認が取り消されたら（応答・画面オン・二度寝の確定）すぐ止める。最大30秒で自動停止。
@@ -434,32 +476,12 @@ class MorningService : Service() {
         if (gentle?.isActive == true) playChime()
     }
 
-    private fun weakVibration() {
-        val device = if (Build.VERSION.SDK_INT >= 31) {
-            getSystemService(VibratorManager::class.java).defaultVibrator
-        } else {
-            @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
-        }
-        if (!device.hasVibrator()) return
-        vibrator = device
-        val amplitude = if (device.hasAmplitudeControl()) 60 else VibrationEffect.DEFAULT_AMPLITUDE
-        device.vibrate(
-            VibrationEffect.createWaveform(longArrayOf(0, 250, 300, 250), intArrayOf(0, amplitude, 0, amplitude), -1),
-            alarmAudio()
-        )
-    }
-
     private fun stopGentleSound() {
         vibrator?.cancel()
         vibrator = null
         player?.release()
         player = null
     }
-
-    private fun alarmAudio() = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_ALARM)
-        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-        .build()
 
     override fun onDestroy() {
         scope.cancel()

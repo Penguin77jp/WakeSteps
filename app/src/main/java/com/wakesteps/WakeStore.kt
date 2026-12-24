@@ -23,8 +23,17 @@ data class WakeSession(
     val date: LocalDate,
     val scheduledWake: LocalTime,
     /** この日の鳴った回数。再通知で増える。 */
-    val rings: Int = 1
+    val rings: Int = 1,
+    /** 最後の活動（20歩以上歩いた・顔を検出した）の時刻。鳴り直すと0に戻る。 */
+    val activeAt: Long = 0,
+    /** 音量の段階。反応がないまま鳴るたびに上がり、活動のあとは1に戻る。 */
+    val level: Int = 1,
+    /** 数え終えた外歩きの分数。 */
+    val walked: Int = 0
 ) {
+    /** 支度中：活動があって音が止まっている。最後の活動から [interval] 分たつと、また鳴る。 */
+    val preparing: Boolean get() = !ringing && activeAt > 0
+    fun scheduledAt(zone: ZoneId): Instant = date.atTime(scheduledWake).atZone(zone).toInstant()
     val fallback: Boolean get() = fallbackAt > 0
     val goal: Int get() = WakeMethod.FALLBACK_STEPS
 }
@@ -76,6 +85,7 @@ class WakeStore(context: Context) {
             val id = preferences.getLong("session", 0)
             if (id == 0L) return null
             val scheduled = Instant.ofEpochMilli(id).atZone(ZoneId.systemDefault())
+            val date = preferences.getString("session_date", null)?.let(LocalDate::parse) ?: scheduled.toLocalDate()
             return WakeSession(
                 id = id,
                 startedAt = preferences.getLong("started_at", id),
@@ -85,10 +95,13 @@ class WakeStore(context: Context) {
                 ringing = preferences.getBoolean("ringing", false),
                 reminderAt = preferences.getLong("reminder_at", 0),
                 reminderElapsed = preferences.getLong("reminder_elapsed", 0),
-                date = preferences.getString("session_date", null)?.let(LocalDate::parse) ?: scheduled.toLocalDate(),
+                date = date,
                 scheduledWake = preferences.getString("session_wake", null)?.let(LocalTime::parse)
                     ?: scheduled.toLocalTime().withSecond(0).withNano(0),
-                rings = records[preferences.getString("session_date", null)?.let(LocalDate::parse) ?: scheduled.toLocalDate()]?.ringCount ?: 1
+                rings = records[date]?.ringCount ?: 1,
+                activeAt = preferences.getLong("session_active_at", 0),
+                level = preferences.getInt("ring_level", 1),
+                walked = outdoorMinutes(date)
             )
         }
 
@@ -104,11 +117,13 @@ class WakeStore(context: Context) {
                 // 通知済みの印は日付ごとに持つ。二度寝で外歩きの判定をやり直しても、同じ日に同じ通知を重ねない。
                 nudged = preferences.getString("nudged_date", null) == date.toString(),
                 missNotified = preferences.getString("miss_notified_date", null) == date.toString(),
-                minutes = if (preferences.getString("outdoor_minutes_date", null) == date.toString())
-                    preferences.getInt("outdoor_minutes", 0) else 0,
+                minutes = outdoorMinutes(date),
                 countFrom = Instant.ofEpochMilli(preferences.getLong("outdoor_count_from", preferences.getLong("outdoor_since", 0)))
             )
         }
+
+    private fun outdoorMinutes(date: LocalDate): Int =
+        if (preferences.getString("outdoor_minutes_date", null) == date.toString()) preferences.getInt("outdoor_minutes", 0) else 0
 
     val confirm: GentleConfirm?
         get() {
@@ -175,6 +190,10 @@ class WakeStore(context: Context) {
 
     /** 朝のTODOのチェック。日付ごとに持つ。外歩きの達成か正午で消え、二度寝で鳴らし直しても同じ日なら残る。 */
     val checklist: Set<MorningStep>
+        get() = MorningRoutine.withEntrance(checked, outdoorPhase?.date == LocalDate.now())
+
+    /** 本人が済ませた手順だけ。玄関は起床が済んだかどうかで決まるので、保存しない（鳴らし直すと未達に戻る）。 */
+    private val checked: Set<MorningStep>
         get() = MorningRoutine.load(
             preferences.getString("todo_date", null)?.let(LocalDate::parse),
             MorningRoutine.decode(preferences.getString("todo_done", null)), LocalDate.now()
@@ -182,7 +201,7 @@ class WakeStore(context: Context) {
 
     internal fun checkStep(step: MorningStep) = locked {
         preferences.edit().putString("todo_date", LocalDate.now().toString())
-            .putString("todo_done", MorningRoutine.encode(checklist + step)).persist()
+            .putString("todo_done", MorningRoutine.encode(checked + step)).persist()
     }
 
     /** 朝のTODOを閉じた時刻。10分は自動で出さない。 */
@@ -321,23 +340,46 @@ class WakeStore(context: Context) {
             .putString("session_wake", log.getValue(date).scheduledWake.toString())
             .putLong("session_fallback_at", if (WakeMethod.startsInFallback(entranceHash)) startedAt else 0)
             .putInt("session_interval", settings.interval)
-            .putInt("steps", 0)
+            .putInt("steps", 0).resetPace(level = 1)
             .putBoolean("completed", false).putBoolean("ringing", true)
             .putRecords(log.values).persist()
     }
 
     fun recordReminder(at: Long, elapsed: Long, ring: Boolean = false) = locked {
         val editor = preferences.edit().putLong("reminder_at", at).putLong("reminder_elapsed", elapsed)
-        if (ring) {
-            session?.let { active ->
-                val log = records.toMutableMap()
-                val record = log[active.date] ?: active.toRecord()
-                log[active.date] = record.copy(ringCount = (record.ringCount ?: 1) + 1)
-                editor.putRecords(log.values)
-            }
-            editor.putBoolean("ringing", true).persist()
-        } else editor.apply()
+        val active = session
+        if (ring && active != null) editor.ringAgain(active).persist() else editor.apply()
     }
+
+    /** 静かだったアラームをもう一度鳴らす。先に終わった・鳴っているときは false。 */
+    internal fun ringAgain(expectedId: Long): Boolean = locked {
+        val active = session?.takeIf { it.id == expectedId && !it.ringing } ?: return@locked false
+        preferences.edit().ringAgain(active).persist()
+        true
+    }
+
+    private fun SharedPreferences.Editor.ringAgain(active: WakeSession): SharedPreferences.Editor {
+        val log = records.toMutableMap()
+        val record = log[active.date] ?: active.toRecord()
+        log[active.date] = record.copy(ringCount = (record.ringCount ?: 1) + 1)
+        return putRecords(log.values).putInt("ring_level", Pace.nextLevel(active.level, active.activeAt > 0))
+            .remove("session_active_at").putBoolean("ringing", true)
+    }
+
+    /** 活動があった：音を止め、次に鳴る時刻をここから数え直す。 */
+    internal fun markActive(expectedId: Long, now: Long): Boolean = locked {
+        if (session?.id != expectedId) return@locked false
+        preferences.edit().putLong("session_active_at", now).putBoolean("ringing", false).persist()
+        true
+    }
+
+    /** 歩数センサーの累計のうち、前の活動までに数えた分。まだ読んでいなければ null。 */
+    internal var paceBase: Long?
+        get() = preferences.getLong("pace_base", -1).takeIf { it >= 0 }
+        set(value) { preferences.edit().putLong("pace_base", value ?: -1).apply() }
+
+    private fun SharedPreferences.Editor.resetPace(level: Int) =
+        putInt("ring_level", level).remove("session_active_at").remove("pace_base")
 
     fun silence() {
         preferences.edit().putBoolean("ringing", false).apply()
@@ -373,7 +415,7 @@ class WakeStore(context: Context) {
             success = false
         )
         val scheduled = active.date.atTime(active.scheduledWake).atZone(ZoneId.systemDefault()).toInstant()
-        preferences.edit().remove("session").remove("reminder_at").remove("reminder_elapsed")
+        preferences.edit().remove("session").remove("session_active_at").remove("reminder_at").remove("reminder_elapsed")
             .putBoolean("ringing", false).putBoolean("completed", true)
             .putString("outdoor_date", active.date.toString())
             .putLong("outdoor_since", wokeAt.toEpochMilli())
@@ -395,7 +437,7 @@ class WakeStore(context: Context) {
         val record = log[active.date] ?: active.toRecord()
         log[active.date] = record.copy(wakeMethod = WakeMethod.REST, success = null)
         preferences.edit().clearOutdoor().clearConfirm().clearChecklist().remove("awake_until")
-            .remove("session").remove("reminder_at").remove("reminder_elapsed")
+            .remove("session").remove("session_active_at").remove("reminder_at").remove("reminder_elapsed")
             .putBoolean("ringing", false).putBoolean("completed", true)
             .putRecords(log.values).persist()
         true
@@ -494,7 +536,7 @@ class WakeStore(context: Context) {
             .putString("session_wake", wake.toString())
             .putLong("session_fallback_at", if (WakeMethod.startsInFallback(entranceHash)) now else 0)
             .putInt("session_interval", current.interval)
-            .putInt("steps", 0)
+            .putInt("steps", 0).resetPace(level = 2)
             .putBoolean("completed", false).putBoolean("ringing", true)
             .putRecords(log.values).persist()
         session
@@ -511,7 +553,7 @@ class WakeStore(context: Context) {
 
     internal fun clearSession() {
         preferences.edit().clearOutdoor().clearConfirm().clearChecklist().remove("awake_until")
-            .remove("session").remove("reminder_at").remove("reminder_elapsed")
+            .remove("session").remove("session_active_at").remove("reminder_at").remove("reminder_elapsed")
             .putBoolean("ringing", false).putBoolean("completed", false).persist()
     }
 

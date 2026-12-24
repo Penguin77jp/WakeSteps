@@ -212,10 +212,10 @@ internal fun SettingsScreen(
             Text("玄関のコード", color = palette.muted, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Panel(palette, Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("玄関にある QR コードかバーコードを1つ登録します。アラームは、このコードを読むと止まります。" +
+                    Text("玄関にある QR コードかバーコードを1つ登録します。支度のあと、このコードを読むとアラームが終わります。" +
                         "コードそのものは保存せず、照合用の値だけを端末に残します。画像も保存しません。",
                         color = palette.muted, fontSize = 13.sp)
-                    Text(if (entranceSet) "登録済み" else "未登録（それまでは歩数で止まります）", color = palette.text, fontSize = 14.sp)
+                    Text(if (entranceSet) "登録済み" else "未登録（それまでは歩数で終わります）", color = palette.text, fontSize = 14.sp)
                     if (scanning) {
                         ScannerPanel(
                             onCode = { format, value -> scanning = false; actions.onEntrance(format, value) },

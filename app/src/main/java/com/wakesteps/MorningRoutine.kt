@@ -4,38 +4,46 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 
-/** 朝の手順の4ステップ。順番どおりに並べる。 */
-enum class MorningStep { CURTAIN, FACE, CLOTHES, OUTSIDE }
+/** 朝の手順の5ステップ。順番どおりに並べる。玄関のコードを読むと起床が済み、アラームが終わる。 */
+enum class MorningStep { CURTAIN, FACE, CLOTHES, ENTRANCE, OUTSIDE }
 
 /**
- * 朝の覚醒セッションの段階。起床時刻から外歩き達成（か正午）までを1本として扱う。
- * ① 布団（まだ起床が済んでいない） ② 半覚醒（起床が済んだ） ③ 支度中（②かつ洗顔済み） ④ 完了。
- * 光（カーテン）は条件に含めない。布団の中の朝日や照明で ② になるのを防ぐため。
+ * 支度で動いている間は鳴らさないための判断。歩数は鳴らすのを待つためだけに使い、アラームを終わらせる条件にはしない。
+ * 20歩・1分前は設計上の判断。
  */
-enum class MorningStage { BED, HALF, PREP, DONE }
+internal object Pace {
+    const val STEPS = 20L
+    /** また鳴る何秒前に知らせるか。 */
+    const val WARN_SEC = 60L
+
+    /** [base] は数え始めの累計、[active] は活動とみなすか。 */
+    data class Count(val base: Long, val active: Boolean)
+
+    /** 端末の起動からの累計 [total] が、前の活動（なければ鳴り始め）から20歩以上増えていれば活動とみなす。再起動で累計が戻ったら数え直す。 */
+    fun count(base: Long?, total: Long): Count = when {
+        base == null || total < base -> Count(total, false)
+        total - base >= STEPS -> Count(total, true)
+        else -> Count(base, false)
+    }
+
+    /** 次に鳴るときの音量の段階。活動のあとは1回目に戻し、反応がないままなら上げる。 */
+    fun nextLevel(level: Int, active: Boolean): Int = if (active) 1 else level + 1
+}
 
 /** 朝の手順と、その表示・見守りの判断（端末に依存しない部分）。 */
 internal object MorningRoutine {
-    val INDOOR = listOf(MorningStep.CURTAIN, MorningStep.FACE, MorningStep.CLOTHES)
-
-    fun stage(reachedGoal: Boolean, faceDone: Boolean, finished: Boolean): MorningStage = when {
-        finished -> MorningStage.DONE
-        !reachedGoal -> MorningStage.BED
-        faceDone -> MorningStage.PREP
-        else -> MorningStage.HALF
-    }
-
-    /** 静止を見る窓（分）。半覚醒は10分、支度中は15分。 */
-    fun windowMin(stage: MorningStage): Long = if (stage == MorningStage.PREP) 15 else 10
-
     /** チェックの進捗は日付ごと。保存された日付が今日でなければ空に戻す。 */
     fun load(storedDate: LocalDate?, stored: Set<MorningStep>, today: LocalDate): Set<MorningStep> =
         if (storedDate == today) stored else emptySet()
 
-    /** 最初の未達のステップ。外へ出るまでは「外へ」が残るので、手順の途中では null にならない。 */
-    fun next(done: Set<MorningStep>): MorningStep? = MorningStep.entries.firstOrNull { it !in done }
+    /** 次の手順。玄関のコードを読んだあとは、残りの手順を求めず「外へ」。それまでは最初の未達。 */
+    fun next(done: Set<MorningStep>): MorningStep? =
+        if (MorningStep.ENTRANCE in done) MorningStep.OUTSIDE.takeIf { it !in done }
+        else MorningStep.entries.firstOrNull { it !in done }
 
-    fun indoorDone(done: Set<MorningStep>): Boolean = done.containsAll(INDOOR)
+    /** 玄関は、起床が済んだかどうかで決まる。 */
+    fun withEntrance(checked: Set<MorningStep>, woke: Boolean): Set<MorningStep> =
+        if (woke) checked + MorningStep.ENTRANCE else checked - MorningStep.ENTRANCE
 
     fun encode(done: Set<MorningStep>): String = done.joinToString(",") { it.name }
 
@@ -43,15 +51,17 @@ internal object MorningRoutine {
         text.orEmpty().split(",").mapNotNull { name -> MorningStep.entries.firstOrNull { it.name == name } }.toSet()
 
     /**
-     * 朝のTODO画面を自動で出すか。外歩きの判定中だけ。次のときは出さない：
+     * 朝のTODO画面を自動で出すか。支度中か、外歩きの判定中だけ。次のときは出さない：
      * アラーム鳴動中、通話中、すでにこの画面オン中に出した、閉じて10分（優しい確認が保留中なら例外）、
-     * 室内の3つが済んだ、直近3分ずっと歩いている。
+     * 玄関のコードを読んだあと（優しい確認が保留中か、[phoneInBed] なら例外）、直近3分ずっと歩いている。
      */
     fun shouldShow(
-        phaseActive: Boolean, ringing: Boolean, inCall: Boolean, shownThisScreenOn: Boolean,
-        dismissedAt: Instant?, now: Instant, gentlePending: Boolean, indoorDone: Boolean, walking: Boolean
+        active: Boolean, ringing: Boolean, inCall: Boolean, shownThisScreenOn: Boolean,
+        dismissedAt: Instant?, now: Instant, gentlePending: Boolean, entranceDone: Boolean, walking: Boolean,
+        phoneInBed: Boolean = false
     ): Boolean {
-        if (!phaseActive || ringing || inCall || shownThisScreenOn || indoorDone || walking) return false
+        if (!active || ringing || inCall || shownThisScreenOn || walking) return false
+        if (entranceDone && !gentlePending && !phoneInBed) return false
         if (!gentlePending && dismissedAt != null && now < dismissedAt.plus(Duration.ofMinutes(DISMISS_MIN))) return false
         return true
     }

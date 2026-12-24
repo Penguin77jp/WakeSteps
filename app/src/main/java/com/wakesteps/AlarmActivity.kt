@@ -14,7 +14,7 @@ import com.wakesteps.ui.AlarmContent
 import java.time.Instant
 import java.time.ZoneId
 
-/** ロック画面の上に全画面で出すアラーム。玄関のコードを読むと自動で閉じる。 */
+/** ロック画面の上に全画面で出すアラーム。歩いて静かになるか、玄関のコードを読むと自動で閉じる。 */
 class AlarmActivity : ComponentActivity() {
     private val store by lazy { WakeStore(this) }
     private var session by mutableStateOf<WakeSession?>(null)
@@ -44,9 +44,10 @@ class AlarmActivity : ComponentActivity() {
     private fun refresh() {
         session = store.session
         restCount = restLeft(store)
-        if (session == null) {
-            // 起床が済んだら、そのまま朝のTODOへつなぐ。
-            if (store.outdoorPhase != null) startActivity(MorningLauncher.screen(this))
+        val preparing = session?.preparing == true
+        if (session == null || preparing) {
+            // 支度を始めて静かになったら、または起床が済んだら、そのまま朝のTODOへつなぐ。
+            if ((preparing || store.outdoorPhase != null) && !isFinishing) startActivity(MorningLauncher.screen(this))
             finish()
         }
     }

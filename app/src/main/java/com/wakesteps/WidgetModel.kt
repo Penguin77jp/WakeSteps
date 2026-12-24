@@ -6,7 +6,7 @@ import java.time.ZonedDateTime
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** ホーム画面ウィジェットの表示。朝（外歩き中）・昼（起床〜18時）・夜で自動で切り替わる。 */
+/** ホーム画面ウィジェットの表示。朝（アラームの鳴り始めから外歩きの達成か正午まで）・昼（起床〜18時）・夜で自動で切り替わる。 */
 internal enum class WidgetMode { MORNING, DAY, NIGHT }
 
 internal enum class DotKind { SUCCESS, PROTECT, SOFT }
@@ -55,6 +55,10 @@ internal object WidgetRules {
     fun phaseActive(phase: OutdoorPhase?, now: ZonedDateTime): Boolean =
         phase != null && phase.date == now.toLocalDate() && now.toLocalTime() < NOON
 
+    /** 起床アラームのセッションが今日の正午前なら進行中。 */
+    fun sessionActive(session: WakeSession?, now: ZonedDateTime): Boolean =
+        session != null && session.date == now.toLocalDate() && now.toLocalTime() < NOON
+
     /** 表示が変わりうる次の時刻：0時・起床時刻・正午（連続の確定）・18時と、朝の締め切り [deadline]。 */
     fun nextSwitch(now: ZonedDateTime, wakeOf: (LocalDate) -> LocalTime, deadline: ZonedDateTime? = null): ZonedDateTime {
         val today = now.toLocalDate()
@@ -88,21 +92,23 @@ internal object WidgetRules {
         today: DayRecord?,
         nextWake: ZonedDateTime?,
         done: Set<MorningStep> = emptySet(),
-        needsSetup: Boolean = false
+        needsSetup: Boolean = false,
+        session: WakeSession? = null
     ): WidgetModel {
-        val active = phaseActive(phase, now)
+        val waking = session?.takeIf { sessionActive(it, now) }
+        val active = waking != null || phaseActive(phase, now)
         val mode = mode(now, settings.wakeTime(now.toLocalDate()), active)
         val (big, unit, caption) = dayHead(streak, total)
         val next = nextWake?.takeIf { settings.enabled }
         val wokeAt = phase?.since?.atZone(now.zone)?.toLocalTime()
-        val deadline = phase?.takeIf { active }
-            ?.let { openDeadline(it.date, it.scheduled, now.zone, now.toInstant()) }?.atZone(now.zone)
+        val deadline = (waking?.let { it.date to it.scheduledAt(now.zone) } ?: phase?.takeIf { active }?.let { it.date to it.scheduled })
+            ?.let { (date, scheduled) -> openDeadline(date, scheduled, now.zone, now.toInstant()) }?.atZone(now.zone)
         return WidgetModel(
             mode = mode,
             wokeAt = wokeAt,
             morningSub = deadline?.let { Coach.deadlineText(it.toLocalTime()) }
                 ?: wokeAt?.let { "${clock(it)} 起床" }.orEmpty(),
-            minutes = phase?.minutes ?: 0,
+            minutes = phase?.minutes ?: waking?.walked ?: 0,
             target = phase?.target ?: settings.outdoorMin,
             done = done,
             nextLabel = "次は" + Coach.stepLabel(MorningRoutine.next(done) ?: MorningStep.OUTSIDE),
