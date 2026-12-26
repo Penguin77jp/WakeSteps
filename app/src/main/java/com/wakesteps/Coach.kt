@@ -171,9 +171,24 @@ object Coach {
     const val SLEEP_DECIDE = "決定"
     const val SLEEP_UNKNOWN = "分からない"
 
-    /** 起床時刻を自動で早めたときの通知。 */
-    fun advancedText(time: LocalTime): Pair<String, String> =
-        "明日の起床は ${"%d:%02d".format(time.hour, time.minute)}" to "最近の睡眠と起床が安定していたので、15分だけ早めました。設定で戻せます。"
+    /** 前もって、次の起床を1回だけ鳴らさない。 */
+    private fun skipDay(date: LocalDate, today: LocalDate): String {
+        val label = WidgetRules.dayLabel(date)
+        return when (date) {
+            today -> "今日（$label）"
+            today.plusDays(1) -> "明日（$label）"
+            else -> "${date.monthValue}/${date.dayOfMonth}（$label）"
+        }
+    }
+    fun skipButton(date: LocalDate, today: LocalDate) = "${skipDay(date, today)}だけ鳴らさない"
+    fun skipTitle(date: LocalDate, today: LocalDate) = "${skipDay(date, today)}のアラームは鳴りません"
+    const val SKIP_NOTE = "連続日数はそのままです"
+    const val SKIP_UNDO = "やっぱり鳴らす"
+    fun skipUndone(date: LocalDate, today: LocalDate) = "${skipDay(date, today)}のアラームを鳴らします。"
+
+    /** 起床時刻を自動で早めたときの通知。[skipped] は、明日を鳴らさないと決めているか。 */
+    fun advancedText(time: LocalTime, skipped: Boolean = false): Pair<String, String> =
+        "${if (skipped) "次から" else "明日"}の起床は ${"%d:%02d".format(time.hour, time.minute)}" to "最近の睡眠と起床が安定していたので、15分だけ早めました。設定で戻せます。"
 
     /** 起床を早める変更のそばに添える、睡眠の余裕についての一言。 */
     const val SHORT_SLEEP_CAUTION = "寝る前のスマホから起床までが7時間に届かない日が多めです。起床を早めると、さらに短くなります。"

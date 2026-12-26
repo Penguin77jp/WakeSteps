@@ -100,6 +100,8 @@ internal object WidgetRules {
         val mode = mode(now, settings.wakeTime(now.toLocalDate()), active)
         val (big, unit, caption) = dayHead(streak, total)
         val next = nextWake?.takeIf { settings.enabled }
+        // 明日を鳴らさないと決めた夜は、その次の朝を「明日の朝」として出さない。
+        val nextMorning = next?.takeIf { it.toLocalDate() <= now.toLocalDate().plusDays(1) }
         val wokeAt = phase?.since?.atZone(now.zone)?.toLocalTime()
         val deadline = (waking?.let { it.date to it.scheduledAt(now.zone) } ?: phase?.takeIf { active }?.let { it.date to it.scheduled })
             ?.let { (date, scheduled) -> openDeadline(date, scheduled, now.zone, now.toInstant()) }?.atZone(now.zone)
@@ -119,13 +121,13 @@ internal object WidgetRules {
             todayWalk = today?.takeIf { it.outdoorReachedAt != null }?.let { "今朝 ${it.outdoorMinutes ?: 0}分" },
             nextWakeLabel = next?.let { "次は ${dayLabel(it.toLocalDate())} ${clock(it.toLocalTime())}" },
             nightTitle = when {
-                next == null -> "明日はお休み"
-                next.toLocalDate() == now.toLocalDate() -> "今朝"
+                nextMorning == null -> "明日はお休み"
+                nextMorning.toLocalDate() == now.toLocalDate() -> "今朝"
                 else -> "明日の朝"
             },
-            nightTime = next?.let { clock(it.toLocalTime()) },
+            nightTime = nextMorning?.let { clock(it.toLocalTime()) },
             // 就寝の目安は、スマホを置く目標（起床 − 目標までの分数）。就寝リマインダーの30分後。
-            bedtime = next?.let { clock(it.minusMinutes(settings.phoneLead.toLong()).toLocalTime()) },
+            bedtime = nextMorning?.let { clock(it.minusMinutes(settings.phoneLead.toLong()).toLocalTime()) },
             streakText = if (streak > 0) "${streak}日連続" else null,
             // 朝の外歩き中は、歩き終えることを優先して出さない。
             setup = SETUP_NEEDED.takeIf { needsSetup && mode != WidgetMode.MORNING },

@@ -43,7 +43,7 @@ class GuideTest {
     }
 
     @Test fun guideReflectsTheCurrentBehaviour() {
-        assertTrue(asset.lineSequence().first().trim() == "guide_version: 9")
+        assertTrue(asset.lineSequence().first().trim() == "guide_version: 10")
         assertTrue(asset.contains("05:00〜11:00"))
         assertTrue(asset.contains("睡眠の余裕"))
         assertTrue(asset.contains("phone_last_use"))

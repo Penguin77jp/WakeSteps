@@ -94,7 +94,7 @@ private val previewRecent
 @Preview(name = "ホーム・昼（今朝は達成）", widthDp = 360, heightDp = 900)
 @Composable
 private fun HomeDay() {
-    HomeScreen(sampleHome(LocalTime.of(10, 20), successToday = true), previewRecent, {})
+    HomeScreen(sampleHome(LocalTime.of(10, 20), successToday = true), previewRecent, {}, onSkip = { _, _ -> })
 }
 
 @Preview(name = "ホーム・昼（達成にならなかった）", widthDp = 360, heightDp = 900)
@@ -113,6 +113,16 @@ private fun HomeMissed() {
 @Composable
 private fun HomeNight() {
     HomeScreen(sampleHome(LocalTime.of(21, 40), successToday = true), previewRecent, {})
+}
+
+@Preview(name = "ホーム・夜（明日は鳴らさない）", widthDp = 360, heightDp = 900)
+@Composable
+private fun HomeSkipped() {
+    val ui = sampleHome(LocalTime.of(21, 40), successToday = true)
+    val skipped = checkNotNull(ui.nextWake)
+    val settings = ui.settings.copy(skips = setOf(skipped.toLocalDate()))
+    HomeScreen(ui.copy(settings = settings, nextWake = settings.nextWake(ui.now), skippedWake = skipped), previewRecent, {},
+        onSkip = { _, _ -> })
 }
 
 @Preview(name = "ホーム・読み込み中", widthDp = 360, heightDp = 900)

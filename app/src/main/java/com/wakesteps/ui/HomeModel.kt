@@ -49,7 +49,9 @@ data class HomeUi(
     /** 寝る準備と寝つきの時間の手動の値。null なら自動。 */
     val prepManual: Int? = null,
     /** いま使っている寝る準備と寝つきの時間。 */
-    val prep: Int = 30
+    val prep: Int = 30,
+    /** 前もって鳴らさないと決めた、これから来る起床。 */
+    val skippedWake: ZonedDateTime? = null
 )
 
 data class Stats(val lightDaysThisMonth: Int, val totalOutdoorMin: Int, val wakeSpreadMin: Int?)
@@ -102,7 +104,8 @@ fun loadHome(repository: WakeRepository, zone: ZoneId = ZoneId.systemDefault()):
         sleepQuestion = repository.sleepQuestion(now),
         nightEnabled = repository.nightEnabled,
         prepManual = repository.prepManual,
-        prep = repository.prep()
+        prep = repository.prep(),
+        skippedWake = repository.skippedWake
     )
 }
 

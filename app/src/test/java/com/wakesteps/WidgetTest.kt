@@ -139,6 +139,19 @@ class WidgetTest {
         assertNull(model.bedtime)
     }
 
+    @Test fun nightIsCalmWhenTomorrowIsSkipped() {
+        val skipping = settings.copy(skips = setOf(LocalDate.of(2026, 12, 2)))
+        fun skipped(now: ZonedDateTime) = WidgetRules.build(now, skipping, null, 12, 48, week, null, skipping.nextWake(now))
+        val evening = skipped(at(22))
+        assertEquals("明日はお休み", evening.nightTitle)
+        assertNull(evening.nightTime)
+        assertNull(evening.bedtime)
+        assertEquals("次は 木 7:00", skipped(at(10)).nextWakeLabel)
+        // 日付が変われば、次の朝は明日。
+        assertEquals("明日の朝", skipped(at(1, 0, day = 2)).nightTitle)
+        assertEquals("7:00", skipped(at(1, 0, day = 2)).nightTime)
+    }
+
     @Test fun nextSwitchIsTheNearestBoundary() {
         val wakeOf = { _: LocalDate -> LocalTime.of(7, 0) }
         assertEquals(at(7), WidgetRules.nextSwitch(at(1), wakeOf))

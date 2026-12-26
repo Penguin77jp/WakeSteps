@@ -24,6 +24,8 @@ internal object WakeMethod {
     const val FALLBACK = "fallback"
     const val REST = "rest"
     const val STEPS = "steps"
+    /** 前もって鳴らさないと決めた日。記録には保存せず、読み出すときに付ける。 */
+    const val SKIP = "skip"
 
     /** コードを読めないときに、代わりに続けて歩く分数。布団の中でスマホを振って終わらせにくいように、歩数の合計では見ない。 */
     const val FALLBACK_MIN = OutdoorWalk.MIN_RUN

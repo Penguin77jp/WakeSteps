@@ -101,9 +101,11 @@ internal object OutdoorCheck {
         PhoneUsage.backfill(context)
         SleepLog(context).finalizeNights()
         val repository = WakeRepository(context)
-        repository.noonReview()?.let { notifyCoach(context, ADVANCE_NOTIFICATION, Coach.advancedText(it)) }
-        val store = WakeStore(context)
         val today = java.time.LocalDate.now()
+        repository.noonReview()?.let {
+            notifyCoach(context, ADVANCE_NOTIFICATION, Coach.advancedText(it, today.plusDays(1) in repository.settings.skips))
+        }
+        val store = WakeStore(context)
         val record = store.locked { store.records[today] }
         if (store.sleptAskedDate != today.toString() && SelfReport.due(record, today, java.time.LocalDateTime.now())) {
             store.sleptAskedDate = today.toString()
@@ -154,6 +156,8 @@ internal object OutdoorCheck {
         val today = Instant.now().atZone(zone).toLocalDate()
         val record = store.locked { store.records[today] }
         if (record?.wakeMethod == WakeMethod.REST || record?.success == true || record?.recoveryWalk != null) return
+        // 前もって鳴らさないと決めた日は、休みとして扱う。
+        if (record?.alarmStartedAt == null && today in settings.skips) return
         val wake = record?.scheduledWake ?: settings.wakeTime(today)
         val scheduled = today.atTime(wake).atZone(zone).toInstant()
         val alarmStartedAt = record?.alarmStartedAt

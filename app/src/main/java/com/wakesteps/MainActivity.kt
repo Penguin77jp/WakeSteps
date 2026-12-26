@@ -207,7 +207,7 @@ class MainActivity : ComponentActivity() {
                         when (tab) {
                             Tab.HOME -> when (screen) {
                                 // 朝の外歩き中は朝のTODOと同じ画面。「閉じる」でホームへ、ホームから戻れる。
-                                Screen.MORNING -> if (morningClosed) HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain, onSleepAnswer = { answerSleep(state, it) }, onMorning = {
+                                Screen.MORNING -> if (morningClosed) HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain, onSleepAnswer = { answerSleep(state, it) }, onSkip = ::skipWake, onMorning = {
                                     morningClosed = false
                                 }) else MorningTodo(onClose = {
                                     MorningLauncher.dismissed(this@MainActivity)
@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity() {
                                     refreshState()
                                 }
                                 else -> HomeScreen(state, recentForHome, { tab = Tab.SETTINGS }, onSleptAgain = ::answerSleptAgain,
-                                    onSleepAnswer = { answerSleep(state, it) })
+                                    onSleepAnswer = { answerSleep(state, it) }, onSkip = ::skipWake)
                             }
                             Tab.EXERCISE -> ExerciseScreen(exercise, ExerciseActions(
                                 onStart = {
@@ -526,6 +526,13 @@ class MainActivity : ComponentActivity() {
         MorningFlow.answer(this)
         repository.answerSleep(question, answer)
         refreshState()
+    }
+
+    /** 次の起床を1回だけ鳴らさない（[skip] が false なら元に戻す）。 */
+    private fun skipWake(date: LocalDate, skip: Boolean) {
+        val today = LocalDate.now()
+        if (skip) report(repository.skipWake(date), Coach.skipTitle(date, today) + "。")
+        else report(repository.unskipWake(date), Coach.skipUndone(date, today))
     }
 
     private fun recordSleepiness(level: Int) {

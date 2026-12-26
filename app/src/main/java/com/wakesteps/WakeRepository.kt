@@ -35,6 +35,9 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
     /** 現在の設定で次に鳴る予定の起床アラーム。無効時は null。 */
     val nextWake: ZonedDateTime? get() = settings.let { if (it.enabled) it.nextWake(now()) else null }
 
+    /** 前もって鳴らさないと決めた、これから来る起床。なければ null。 */
+    val skippedWake: ZonedDateTime? get() = settings.let { if (it.enabled) it.skippedWake(now()) else null }
+
     /** 次の就寝リマインダー。翌朝の曜日に対応し、起床アラームが無効なら null。 */
     val nextBedtimeReminder: ZonedDateTime?
         get() = settings.let { if (it.enabled) it.nextBedtimeReminder(now()) else null }
@@ -248,6 +251,32 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
         return result
     }
 
+    /** 次の起床を1回だけ鳴らさない。[date] は画面に出していた次の起床の日で、もう変わっていれば何もしない。 */
+    fun skipWake(date: LocalDate): ChangeResult = changeSkips { current ->
+        if (current.skippedWake(now()) != null || current.nextWake(now()).toLocalDate() != date) null else current.skips + date
+    }
+
+    /** 鳴らさないと決めた日を、鳴る前なら元に戻す。 */
+    fun unskipWake(date: LocalDate): ChangeResult = changeSkips { current ->
+        if (current.skippedWake(now())?.toLocalDate() != date) null else current.skips - date
+    }
+
+    private fun changeSkips(change: (AlarmSettings) -> Set<LocalDate>?): ChangeResult {
+        val result = store.locked {
+            val current = settings
+            val skips = (if (current.enabled) change(current) else null)
+                ?: return@locked ChangeResult.Rejected("次のアラームが変わっています。もう一度確かめてください。")
+            // 起床・就寝リマインダー・夜の声かけの予約を、まとめて次の起床に合わせる。
+            if (!AlarmSchedule(context).reschedule(current.copy(skips = skips))) return@locked ChangeResult.Rejected(CANNOT_SCHEDULE)
+            store.saveSkips(skips)
+            NightService.sync(context)
+            WidgetUpdater.update(context)
+            ChangeResult.Applied
+        }
+        if (result is ChangeResult.Applied) WakeSync.request(context)
+        return result
+    }
+
     /** 確認待ちの案を現在の設定と履歴で再検証し、問題がなければ反映する。 */
     fun approve(id: String): ChangeResult = decide(id, ProposalStatus.accepted)
 
@@ -337,10 +366,12 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
         WakeSheet.payload(settings, log, history, WakeSheet.guide(context, store.sheetUrl), now)
     }
 
-    private fun applySettings(updated: AlarmSettings, history: List<Proposal>): ChangeResult {
+    private fun applySettings(changed: AlarmSettings, history: List<Proposal>): ChangeResult {
+        // 画面の下書きが古くても、鳴らさない日はいまの値で予約する。
+        val updated = changed.copy(skips = settings.skips)
         val schedule = AlarmSchedule(context)
         if (updated.enabled && !schedule.reschedule(updated)) {
-            return ChangeResult.Rejected("アラームを予約できませんでした。アラームの権限を確認してください。")
+            return ChangeResult.Rejected(CANNOT_SCHEDULE)
         }
         store.saveSettings(updated, history, now().toLocalDate())
         if (!updated.enabled) {
@@ -363,16 +394,18 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
         val now = now()
         val today = now.toLocalDate()
         val history = java.util.TreeMap(store.enableHistory)
+        val skips = settings.skips
         // 正午まではリカバリー散歩で取り返せるので、今日の判定は正午で締める。
         val todayClosed = !now.toLocalTime().isBefore(RECOVERY_DEADLINE)
         return StreakCalculator.calculate(checkNotNull(store.firstDate), today, records, todayClosed) { date ->
-            history.floorEntry(date)?.value == true
+            history.floorEntry(date)?.value == true && date !in skips
         }
     }
 
     private fun snapshotRecords(): List<DayRecord> {
         val records = store.records
         val streak = calculateStreak(records)
+        val skips = settings.skips
         return (records.keys + streak.days.keys).mapNotNull { date ->
             val day = streak.days[date]
             val record = records[date] ?: when (day?.status) {
@@ -384,10 +417,15 @@ class WakeRepository(context: Context, private val clock: Clock = Clock.systemUT
             else record.copy(
                 success = record.success ?: if (day.status == DayStatus.REST) null else false,
                 freezeUsed = day.status == DayStatus.PROTECTED,
+                wakeMethod = if (date in skips && record.alarmStartedAt == null) WakeMethod.SKIP else record.wakeMethod,
                 streak = day.streak
             )
         }.sortedByDescending { it.date }
     }
 
     private fun now(): ZonedDateTime = clock.instant().atZone(java.time.ZoneId.systemDefault())
+
+    private companion object {
+        const val CANNOT_SCHEDULE = "アラームを予約できませんでした。アラームの権限を確認してください。"
+    }
 }

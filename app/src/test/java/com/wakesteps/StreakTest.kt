@@ -77,4 +77,20 @@ class StreakTest {
         assertEquals(friday.plusDays(1).withHour(0).withMinute(30), settings.nextBedtimeReminder(friday))
         assertEquals(sunday.plusDays(1).withHour(0).withMinute(0), settings.nextBedtimeReminder(sunday))
     }
+
+    @Test fun skippingTheNextWakeMovesEveryReservationToTheFollowingMorning() {
+        val zone = ZoneId.of("Asia/Tokyo")
+        val evening = ZonedDateTime.of(2026, 11, 30, 21, 0, 0, 0, zone)
+        val tuesday = evening.plusDays(1).toLocalDate()
+        val settings = AlarmSettings(enabled = true, skips = setOf(tuesday))
+        val wednesday = tuesday.plusDays(1).atTime(7, 0).atZone(zone)
+        assertEquals(wednesday, settings.nextWake(evening))
+        assertEquals(wednesday.withHour(0), settings.nextBedtimeReminder(evening))
+        assertEquals(wednesday.toLocalDate(), Night.of(settings, evening).date)
+        assertEquals(wednesday.minusMinutes(settings.phoneLead + 120L).toInstant(), Night.nextAsk(settings, evening))
+        // 鳴る予定の時刻までは取り消せて、過ぎたら次の回をまた選べる。
+        assertEquals(tuesday.atTime(7, 0).atZone(zone), settings.skippedWake(evening))
+        assertNull(settings.skippedWake(tuesday.atTime(7, 0).atZone(zone)))
+        assertNull(AlarmSettings(enabled = true).skippedWake(evening))
+    }
 }

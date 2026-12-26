@@ -79,7 +79,8 @@ class WakeStore(context: Context) {
                 sleepWindow = sleepWindow,
                 outdoorMin = preferences.getInt("outdoor_min", 10).coerceIn(5, 30),
                 phoneLead = PhoneTarget.clamp(preferences.getInt("phone_lead", PhoneTarget.START), sleepWindow),
-                autoAdvance = preferences.getBoolean("auto_advance", true)
+                autoAdvance = preferences.getBoolean("auto_advance", true),
+                skips = preferences.getStringSet("skip_dates", null).orEmpty().map(LocalDate::parse).toSet()
             )
         }
 
@@ -303,6 +304,11 @@ class WakeStore(context: Context) {
             .putString("sound_uri", settings.soundUri)
             .putString("alarm_days", dates.toString())
             .putHistory(history).persist()
+    }
+
+    /** 鳴らさない日は [saveSettings] では変えず、ここだけで変える。 */
+    internal fun saveSkips(dates: Set<LocalDate>) {
+        preferences.edit().putStringSet("skip_dates", dates.map { it.toString() }.toSet()).persist()
     }
 
     internal fun saveProposals(history: List<Proposal>) {

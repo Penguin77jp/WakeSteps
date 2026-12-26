@@ -68,6 +68,7 @@ import com.wakesteps.SettingRule
 import com.wakesteps.WaitingProposal
 import com.wakesteps.WakeSession
 import java.time.Duration
+import java.time.LocalDate
 import kotlin.math.max
 
 private val bigNumber = 80.sp
@@ -187,7 +188,8 @@ private fun StatsRow(ui: HomeUi, palette: Palette) {
 @Composable
 fun HomeScreen(
     ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, onMorning: (() -> Unit)? = null,
-    onSleptAgain: ((Boolean) -> Unit)? = null, onSleepAnswer: ((com.wakesteps.SleepAnswer) -> Unit)? = null
+    onSleptAgain: ((Boolean) -> Unit)? = null, onSleepAnswer: ((com.wakesteps.SleepAnswer) -> Unit)? = null,
+    onSkip: ((LocalDate, Boolean) -> Unit)? = null
 ) {
     val palette = LocalPalette.current
     Box(Modifier.fillMaxSize().background(palette.background)) {
@@ -199,7 +201,7 @@ fun HomeScreen(
                     top = { TopBar(ui, palette) },
                     flame = { StreakFlame(palette, it) },
                     text = { StreakText(ui, palette) },
-                    cards = { HomeCards(ui, recent, onSettings, palette, onMorning, onSleptAgain, onSleepAnswer) }
+                    cards = { HomeCards(ui, recent, onSettings, palette, onMorning, onSleptAgain, onSleepAnswer, onSkip) }
                 )
             }
         }
@@ -209,7 +211,8 @@ fun HomeScreen(
 @Composable
 private fun HomeCards(
     ui: HomeUi, recent: RecentActivity?, onSettings: () -> Unit, palette: Palette, onMorning: (() -> Unit)?,
-    onSleptAgain: ((Boolean) -> Unit)?, onSleepAnswer: ((com.wakesteps.SleepAnswer) -> Unit)?
+    onSleptAgain: ((Boolean) -> Unit)?, onSleepAnswer: ((com.wakesteps.SleepAnswer) -> Unit)?,
+    onSkip: ((LocalDate, Boolean) -> Unit)?
 ) {
     val day = isDaytime(ui)
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -245,10 +248,12 @@ private fun HomeCards(
             }
         } else if (day && ui.today?.success == true) {
             TodayCard(ui, palette)
+            // 昼のうちにも、明日を鳴らさないと決められるように出す。炎の高さを残すため、小さくする。
+            if (onSkip != null) NextWakeRow(ui, palette, onSkip)
         } else {
             val missed = missedToday(ui)
             if (missed != null) MissedCard(ui, missed, palette)
-            NextWakeCard(ui, palette)
+            NextWakeCard(ui, palette, onSkip)
         }
         WeekRow(ui.week, palette)
         if (ui.settings.enabled) RecentActivityCard(recent, palette)
@@ -302,20 +307,64 @@ internal fun RecentActivityCard(recent: RecentActivity?, palette: Palette) {
     }
 }
 
+/** 次の起床。[onSkip] には、日付と、鳴らさない（true）か元に戻す（false）かを渡す。 */
 @Composable
-private fun NextWakeCard(ui: HomeUi, palette: Palette) {
+private fun NextWakeCard(ui: HomeUi, palette: Palette, onSkip: ((LocalDate, Boolean) -> Unit)?) {
     val next = ui.nextWake ?: return
+    val today = ui.now.toLocalDate()
+    val skipped = ui.skippedWake?.toLocalDate()
     Panel(palette, Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val weekend = next.toLocalDate().dayOfWeek.value >= 6
-                Text("次の朝（${dayLabel(next.toLocalDate())}${if (weekend) "・休日" else ""}）", color = palette.muted, fontSize = 13.sp)
-                ui.bedtime?.let {
-                    Text("${clock(it)} ごろ、眠くなったら布団へ", color = palette.muted, fontSize = 13.sp)
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = if (onSkip == null) 14.dp else 4.dp)) {
+            if (skipped != null) {
+                Text(com.wakesteps.Coach.skipTitle(skipped, today), color = palette.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(com.wakesteps.Coach.SKIP_NOTE, color = palette.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val weekend = next.toLocalDate().dayOfWeek.value >= 6
+                    Text("次の朝（${dayLabel(next.toLocalDate())}${if (weekend) "・休日" else ""}）", color = palette.muted, fontSize = 13.sp)
+                    // 鳴らさない日があるときの目安は今夜のものではないので、出さない。
+                    ui.bedtime?.takeIf { skipped == null }?.let {
+                        Text("${clock(it)} ごろ、眠くなったら布団へ", color = palette.muted, fontSize = 13.sp)
+                    }
+                }
+                Text(clock(next), color = palette.text, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            }
+            if (onSkip != null) SkipButton(ui, next.toLocalDate(), palette, onSkip, Modifier.align(Alignment.End))
+        }
+    }
+}
+
+/** 次の起床の小さい表示。今朝の結果を見せる昼に使う。 */
+@Composable
+private fun NextWakeRow(ui: HomeUi, palette: Palette, onSkip: (LocalDate, Boolean) -> Unit) {
+    val next = ui.nextWake ?: return
+    val skipped = ui.skippedWake?.toLocalDate()
+    Panel(palette, Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                if (skipped != null) {
+                    Text(com.wakesteps.Coach.skipTitle(skipped, ui.now.toLocalDate()), color = palette.text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    Text("次は ${dayLabel(next.toLocalDate())} ${clock(next)}", color = palette.muted, fontSize = 13.sp)
+                } else {
+                    Text("次の朝", color = palette.muted, fontSize = 12.sp)
+                    Text(clock(next), color = palette.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
-            Text(clock(next), color = palette.text, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            SkipButton(ui, next.toLocalDate(), palette, onSkip)
         }
+    }
+}
+
+/** 次の起床 [next] を1回だけ鳴らさない。もう決めてあれば、元に戻す。 */
+@Composable
+private fun SkipButton(
+    ui: HomeUi, next: LocalDate, palette: Palette, onSkip: (LocalDate, Boolean) -> Unit, modifier: Modifier = Modifier
+) {
+    val skipped = ui.skippedWake?.toLocalDate()
+    TextButton(onClick = { onSkip(skipped ?: next, skipped == null) }, modifier = modifier) {
+        Text(if (skipped != null) com.wakesteps.Coach.SKIP_UNDO else com.wakesteps.Coach.skipButton(next, ui.now.toLocalDate()),
+            color = palette.highlight, fontSize = 14.sp)
     }
 }
 

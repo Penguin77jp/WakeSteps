@@ -20,11 +20,19 @@ data class AlarmSettings(
     /** スマホを置く目標を、起床の何分前に置くか。390分から15分ずつ、布団にいる時間まで伸びる。 */
     val phoneLead: Int = PhoneTarget.START,
     /** 起床時刻を週に15分ずつ自動で早める。 */
-    val autoAdvance: Boolean = true
+    val autoAdvance: Boolean = true,
+    /** 前もって「この日は鳴らさない」と決めた日。過ぎた日も、連続日数の判定のために残す。 */
+    val skips: Set<LocalDate> = emptySet()
 ) {
     fun wakeTime(date: LocalDate): LocalTime = if (date.isWeekend) weekendTime else time
 
+    /** 次に鳴る起床。鳴らさないと決めた日は飛ばす。 */
     fun nextWake(now: ZonedDateTime): ZonedDateTime = nextEvent(now) { it }
+
+    /** これから来る、鳴らさないと決めた起床。なければ null。 */
+    fun skippedWake(now: ZonedDateTime): ZonedDateTime? =
+        skips.map { it.atTime(wakeTime(it)).atZone(now.zone) }.filter { it.isAfter(now) }.minByOrNull { it.toInstant() }
+
     /** 就寝リマインダーは、スマホを置く目標の30分前。 */
     fun nextBedtimeReminder(now: ZonedDateTime): ZonedDateTime =
         nextEvent(now) { it.minusMinutes(phoneLead.toLong() + 30) }
@@ -33,7 +41,7 @@ data class AlarmSettings(
         var date = now.toLocalDate()
         while (true) {
             val candidate = event(date.atTime(wakeTime(date)).atZone(now.zone))
-            if (candidate.isAfter(now)) return candidate
+            if (date !in skips && candidate.isAfter(now)) return candidate
             date = date.plusDays(1)
         }
     }

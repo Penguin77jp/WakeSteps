@@ -58,6 +58,8 @@ internal class SleepLog(context: Context) {
     }
 
     private fun build(date: LocalDate, day: DayRecord?, zone: ZoneId, now: Instant): SleepQuestion? {
+        // 鳴らさなかった日は起きた時刻が分からず、朝のスマホを夜の分と取り違えるので、推定しない。
+        if (day?.alarmStartedAt == null && date in store.settings.skips) return null
         val scheduled = day?.scheduledWake ?: store.settings.wakeTime(date)
         val wake = day?.alarmStartedAt ?: date.atTime(scheduled).atZone(zone).toInstant()
         if (now < wake) return null

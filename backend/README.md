@@ -46,7 +46,7 @@
 
 `log` タブは次の21列だけです（この順。夜から翌日へ時間の順）。`date` は起床の日です。時刻（`stop_plan`、`stop_pressed`、`phone_last_use`、`asleep_at`、`goal_reached_at`）は端末の現地時刻の `HH:mm` で入ります。
 
-`date`、`stop_plan`、`stop_pressed`、`extensions`、`phone_last_use`、`asleep_at`、`asleep_source`（`confirmed` / `corrected` / `manual` / `estimated`）、`sleep_min`、`scheduled_wake`、`goal_reached_at`、`wake_method`（`qr` / `fallback` / `rest` / `steps`）、`second_sleep_alarms`、`slept_again`、`sleepiness`、`outdoor_minutes`、`success`、`recovery_walk`、`streak`、`active_min`、`gym_min`、`week_mode`
+`date`、`stop_plan`、`stop_pressed`、`extensions`、`phone_last_use`、`asleep_at`、`asleep_source`（`confirmed` / `corrected` / `manual` / `estimated`）、`sleep_min`、`scheduled_wake`、`goal_reached_at`、`wake_method`（`qr` / `fallback` / `rest` / `skip` / `steps`）、`second_sleep_alarms`、`slept_again`、`sleepiness`、`outdoor_minutes`、`success`、`recovery_walk`、`streak`、`active_min`、`gym_min`、`week_mode`
 
 `settings` タブには読み取り専用の `phone_target`（夜にスマホを置く目標の時刻、`HH:mm`）が入ります。
 
